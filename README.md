@@ -116,6 +116,13 @@ push-сервиса уведомление остаётся ожидающим �
 PostgreSQL выполняет файл один раз — при первом запуске с пустым томом. Справочники
 (ТЗ, раздел 11) и первичного администратора (`ADMIN_LOGIN` / `ADMIN_PASSWORD`) создаёт
 `python -m database.initial_data` — init-контейнер пода web.
+При каждом запуске инициализации организации читаются через pandas из
+`backend/database/data_collection/Org_Data.xlsx`: добавляются только отсутствующие
+названия, повторные строки пропускаются, существующие записи не изменяются.
+Исходное название хранится в служебном поле `TOrganization.import_source`, поэтому
+переименование организации в приложении не создаёт её копию при следующем запуске.
+Удалённые через справочник организации из Excel скрываются, сохраняя исходное название,
+поэтому при следующем запуске они тоже не добавляются заново.
 
 ## Развёртывание в Kubernetes
 
@@ -169,6 +176,53 @@ PostgreSQL выполняет файл один раз — при первом �
    * Внешний порт `91` также перенаправляет HTTP на HTTPS `443`; `449` остаётся дополнительным
      HTTPS-портом. Порты `5600` и `5620` сохранены.
    * Окружение — второй параметр (`scripts/deploy_k8s.sh start prod`), по умолчанию `prod`.
+
+### Пересборка образов на узле Kubernetes
+
+Выполнять из корня репозитория на узле, где работают Docker и containerd. Команды удаляют
+старые теги `latest`, собирают новые образы, загружают их в namespace `k8s.io` containerd
+и запускают обновление Kubernetes:
+
+```bash
+docker image rm \
+  omsa-ledger-backend:latest \
+  omsa-ledger-worker:latest \
+  omsa-ledger-nginx:latest
+
+sudo ctr -n k8s.io images ls -q |
+  grep -E '(^|/)(omsa-ledger-backend|omsa-ledger-worker|omsa-ledger-nginx):latest$' |
+  xargs -r sudo ctr -n k8s.io images rm
+
+BUILD_VERSION="$(date +%Y%m%d%H%M%S)"
+
+docker build -f backend/Dockerfile \
+  --build-arg APP_VERSION="$BUILD_VERSION" \
+  -t omsa-ledger-backend:latest .
+
+docker build -f worker/Dockerfile \
+  --build-arg APP_VERSION="$BUILD_VERSION" \
+  -t omsa-ledger-worker:latest .
+
+docker build -f nginx/Dockerfile \
+  -t omsa-ledger-nginx:latest .
+
+docker image inspect \
+  omsa-ledger-backend:latest \
+  omsa-ledger-worker:latest \
+  omsa-ledger-nginx:latest >/dev/null
+
+docker save -o /tmp/omsa-images.tar \
+  omsa-ledger-backend:latest \
+  omsa-ledger-worker:latest \
+  omsa-ledger-nginx:latest
+
+sudo ctr -n k8s.io images import /tmp/omsa-images.tar
+sudo ctr -n k8s.io images ls | grep -E 'omsa-ledger-(backend|worker|nginx)'
+
+./scripts/deploy_k8s.sh start
+
+kubectl -n omsa-ledger get pods -o wide
+```
 
 ### Секреты
 

@@ -58,7 +58,10 @@ CREATE TABLE "TOrganization" (
 	mail VARCHAR(100),
 	-- Примечание
 	comments TEXT,
-	CONSTRAINT "pk_TOrganization" PRIMARY KEY (id)
+	import_source VARCHAR(150),
+	is_deleted BOOLEAN DEFAULT false NOT NULL,
+	CONSTRAINT "pk_TOrganization" PRIMARY KEY (id),
+	CONSTRAINT "ck_TOrganization_comments_length" CHECK (length(comments) <= 1000)
 );
 
 COMMENT ON TABLE "TOrganization" IS 'Организации';

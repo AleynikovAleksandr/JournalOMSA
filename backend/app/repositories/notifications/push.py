@@ -9,7 +9,7 @@ from sqlalchemy import delete, exists, select
 
 from app.models.auth import RefreshToken
 from app.models.journal import JournalRecord
-from app.models.notification import Notification, PushDelivery, PushSubscription
+from app.models.notification import Notification, NotificationKind, PushDelivery, PushSubscription
 from app.models.references import Solution
 from app.models.user import User
 from app.repositories.base import SqlRepository
@@ -57,6 +57,7 @@ class PushRepository(SqlRepository):
                 Notification.user_uuid == User.uuid,
                 Notification.shown_at.is_(None),
                 Notification.fire_at <= now,
+                Notification.kind != NotificationKind.REMIND_24H.value,
                 Solution.is_final.is_(False),
                 active_session,
                 ~delivered,

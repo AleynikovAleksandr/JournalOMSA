@@ -1,13 +1,7 @@
-/* ============================================================
-   0. ФОН СТРАНИЦЫ (файл images/users_bg.jpg)
-   ============================================================ */
 :root {
   --page-bg: url("../images/users_bg.jpg");
 }
 
-/* ============================================================
-   1. БАЗА
-   ============================================================ */
 * { box-sizing: border-box; }
 
 body {
@@ -26,9 +20,6 @@ input, button, select, textarea { font-family: inherit; letter-spacing: -0.1px; 
 input:focus, textarea:focus { outline: none; }
 ::selection { background: rgba(5, 5, 5, 0.14); }
 
-/* ============================================================
-   2. КАРКАС СТРАНИЦЫ
-   ============================================================ */
 .page {
   position: relative;
   min-height: 100vh;
@@ -37,7 +28,6 @@ input:focus, textarea:focus { outline: none; }
   background: #0a1a2f;
 }
 
-/* фон-фотография страницы (images/users_bg.jpg, см. --page-bg) */
 .page-bg {
   position: fixed;
   inset: 0;
@@ -63,7 +53,6 @@ input:focus, textarea:focus { outline: none; }
   pointer-events: none;
 }
 
-/* ---- шапка ---- */
 .um-head {
   position: relative;
   z-index: 2;
@@ -101,7 +90,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .um-return-app:focus-visible { outline: 2px solid rgba(5, 5, 5, 0.55); outline-offset: 2px; }
 
-/* ---- две колонки ---- */
 .um-main {
   position: relative;
   z-index: 2;
@@ -117,9 +105,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .um-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
-/* ============================================================
-   3. ПОИСК И ПАНЕЛЬ КНОПОК
-   ============================================================ */
 .search {
   position: relative;
   display: flex;
@@ -192,9 +177,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .btn--save:hover { background: #242424; }
 
-/* ============================================================
-   4. ГРУППЫ И СТРОКИ СОТРУДНИКОВ
-   ============================================================ */
 .groups { display: flex; flex-direction: column; gap: 12px; }
 
 .group {
@@ -258,7 +240,6 @@ input:focus, textarea:focus { outline: none; }
 .um-chev { display: flex; transition: transform 0.2s ease; transform: rotate(0deg); }
 .um-chev.is-collapsed { transform: rotate(-90deg); }
 
-/* сетка «ФИО / уволен» */
 .um-grid {
   display: grid;
   grid-template-columns: minmax(140px, 1fr) 84px;
@@ -312,9 +293,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .fired-box.is-on { border-color: #050505; background: #050505; }
 
-/* ============================================================
-   5. КАРТОЧКА СОТРУДНИКА
-   ============================================================ */
 .um-detail {
   padding: 14px 14px 16px 46px;
   background: #ffffff;
@@ -432,7 +410,6 @@ input:focus, textarea:focus { outline: none; }
 .hint { font-size: 12px; color: #636363; }
 .hint--sm { font-size: 13px; }
 
-/* переключатель */
 .switch {
   position: relative;
   display: block;
@@ -456,9 +433,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .switch.is-on .switch__knob { left: 18.5px; }
 
-/* ============================================================
-   6. ПАНЕЛЬ ПРАВ
-   ============================================================ */
 .um-rights {
   background: #ffffff;
   border: 1px solid #e5e5e5;
@@ -575,9 +549,6 @@ input:focus, textarea:focus { outline: none; }
 
 .rights-note { margin: 0; font-size: 14px; color: #636363; line-height: 21px; }
 
-/* ============================================================
-   7. УВЕДОМЛЕНИЕ
-   ============================================================ */
 .toast {
   position: fixed;
   left: 50%;
@@ -597,9 +568,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .toast.is-visible { display: block; }
 
-/* ============================================================
-   8. АНИМАЦИЯ РАСКРЫТИЯ
-   ============================================================ */
 @keyframes umExpand {
   from { opacity: 0; transform: translateY(-6px); clip-path: inset(0 0 100% 0); }
   to   { opacity: 1; transform: translateY(0);    clip-path: inset(0 0 0 0); }
@@ -611,25 +579,21 @@ input:focus, textarea:focus { outline: none; }
   .um-chev, .switch, .switch__knob, .group-select__chev { transition: none; }
 }
 
-/* ============================================================
-   9. АДАПТИВ
-   ============================================================ */
-/* Настольный монитор */
 @media (min-width: 1441px) {
   .um-main { grid-template-columns: minmax(0, 1fr) 490px; }
 }
-/* Ноутбук: панель прав уже */
+
 @media (max-width: 1300px) {
   .um-main { grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; }
 }
-/* Планшет: панель прав под таблицами */
+
 @media (max-width: 1100px) {
   .um-main { grid-template-columns: minmax(0, 1fr); padding: 16px; }
 }
 @media (max-width: 900px) {
   .um-grid { grid-template-columns: minmax(120px, 1fr) 72px; padding: 0 12px; }
 }
-/* Телефон */
+
 @media (max-width: 720px) {
   .um-head { height: auto; min-height: 43px; flex-wrap: wrap; padding: 6px 14px; row-gap: 8px; }
   .um-main { padding: 12px 10px; gap: 12px; }
@@ -651,9 +615,6 @@ input:focus, textarea:focus { outline: none; }
   .um-detail-row { flex-wrap: wrap; row-gap: 2px; }
 }
 
-/* ============================================================
-   10. ДОПОЛНЕНИЯ: выход из системы и блокировка входа
-   ============================================================ */
 .um-logout { width: 32px; height: 32px; color: #050505; }
 .um-logout:hover { background: transparent; }
 .um-detail-row--warn .um-detail-label { color: #636363; }

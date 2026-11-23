@@ -3,11 +3,13 @@ from __future__ import annotations
 import logging
 import sys
 from collections.abc import Iterable
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.models.organization import Organization
 from app.models.references import Category, Solution, TypeCheck
 from app.models.user import User, UserGroup
 from app.schemas.settings import Settings
@@ -29,6 +31,8 @@ STARTUP_USER_GROUPS = (
     ("Архив (уволенные)", True),
 )
 ADVISORY_LOCK_ID = 7_310_001
+ORGANIZATIONS_FILE = Path(__file__).resolve().parent / "data_collection" / "Org_Data.xlsx"
+ORGANIZATION_COLUMNS = ("Наименование", "Адрес", "Телефон", "Контактное лицо", "e-mail")
 
 
 class InitialDataSeeder:
@@ -56,6 +60,56 @@ class InitialDataSeeder:
         admin_group = self.session.scalar(select(UserGroup).where(UserGroup.name == ADMIN_GROUP_NAME))
         if admin_group is not None and admin_group.rules is None:
             admin_group.rules = format_rules(ADMIN_DEFAULT_RIGHTS)
+
+    def seed_organizations(self, path: Path = ORGANIZATIONS_FILE) -> int:
+        import pandas as pd
+
+        frame = pd.read_excel(path, engine="openpyxl", dtype=str, keep_default_na=False)
+        missing = set(ORGANIZATION_COLUMNS).difference(frame.columns)
+        if missing:
+            raise ValueError(f"В {path.name} отсутствуют столбцы: {', '.join(sorted(missing))}")
+
+        unlinked: dict[str, Organization] = {}
+        imported: set[str] = set()
+        for organization in self.session.scalars(select(Organization).order_by(Organization.id)):
+            if organization.import_source:
+                imported.add(organization.import_source)
+            else:
+                unlinked.setdefault(organization.name.strip().casefold(), organization)
+        added = 0
+        rows = frame.loc[:, list(ORGANIZATION_COLUMNS)].itertuples(index=False, name=None)
+        for row_number, values in enumerate(rows, start=2):
+            name, address, phone, contact, email = (
+                "" if pd.isna(value) else str(value).strip() for value in values
+            )
+            if not name or name in {"-", "—"}:
+                continue
+            fields = (name, address, phone, contact, email)
+            limits = (150, 150, 50, 150, 100)
+            for column, value, limit in zip(ORGANIZATION_COLUMNS, fields, limits, strict=True):
+                if len(value) > limit:
+                    raise ValueError(f"{path.name}, строка {row_number}: поле «{column}» длиннее {limit} символов")
+            key = name.casefold()
+            if len(key) > 150:
+                raise ValueError(f"{path.name}, строка {row_number}: ключ названия длиннее 150 символов")
+            if key in imported:
+                continue
+            organization = unlinked.pop(key, None)
+            if organization is None:
+                organization = Organization(
+                    name=name,
+                    address=address or None,
+                    phone=phone or None,
+                    contact=contact or None,
+                    email=email or None,
+                    import_source=key,
+                )
+                self.session.add(organization)
+                added += 1
+            else:
+                organization.import_source = key
+            imported.add(key)
+        return added
 
     def ensure_admin(self, settings: Settings, hasher: Argon2PasswordHasher) -> bool:
         if not settings.admin_login or not settings.admin_password:
@@ -103,9 +157,14 @@ def run(settings: Settings) -> None:
             session.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": ADVISORY_LOCK_ID})
         seeder = InitialDataSeeder(session)
         seeder.seed_references()
+        organizations_added = seeder.seed_organizations()
         created = seeder.ensure_admin(settings, hasher)
         session.commit()
-    logger.info("Справочники заполнены%s", ", создан администратор" if created else "")
+    logger.info(
+        "Справочники заполнены, добавлено организаций: %s%s",
+        organizations_added,
+        ", создан администратор" if created else "",
+    )
     database.engine.dispose()
 
 

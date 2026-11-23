@@ -34,7 +34,7 @@ spec:
           imagePullPolicy: Always
           args:
             - -c
-            - max_connections=100
+            - max_connections=150
             - -c
             - password_encryption=scram-sha-256
             - -c

@@ -52,7 +52,7 @@
     statusId: r.solution_id, status: r.status, statusFinal: r.status_final,
     note: r.note || '', version: r.version,
   });
-  const toBlock = (g) => ({ id: g.id, date: g.date, time: g.time, typeId: g.type_check_id, type: g.type });
+  const toBlock = (g) => ({ id: g.id, date: g.date, time: g.time, typeId: g.type_check_id, type: g.type, records: g.records });
   const orgById = (list) => Object.fromEntries(list.map((o) => [o.id, o]));
   const nameById = (list, id) => { const x = list.find((i) => i.id === id); return x ? x.name : '—'; };
 
@@ -88,11 +88,12 @@
     dataLoaded: false,
     me: null, RIGHTS: {}, adminUrl: '',
     ORG_BY_ID: {}, ORGANIZATIONS: [], EXECUTORS: [], TYPES: [], CATEGORIES: [], STATUSES: [],
-    BLOCKS: [], journal: [], tasks: [],
+    BLOCKS: [], journal: [], tasks: [], myActiveTaskCount: null,
     calendarMonth: null, selectedDateKey: null, todayKey: null,
     selectedBlockId: null, selectedRowId: null, highlightRowId: null,
     searchFio: '', executorFilter: 'all', dateFrom: '', dateTo: '', noDateLimit: true, searchActive: false,
     tasksView: 'my-active', tasksDropdownOpen: false, execDropdownOpen: false,
+    profileOpen: false,
     timeDropdownOpen: false, draftRecordId: null, mobileMenuOpen: false,
     openDD: null, ddRowIndex: null, openTaskDD: null, taskDDPos: { top: 0, left: 0 },
     openCal: null, calRowIndex: null, calMonth: new Date(), calPos: { top: 0, left: 0 },
@@ -233,6 +234,8 @@
   let journalReloadTimer = null;
   let journalRequestVersion = 0;
   let tasksRequestVersion = 0;
+  let activeTaskCountRequestVersion = 0;
+  let lastActiveTaskCountAt = 0;
 
   function queueJournalReload() {
     clearTimeout(journalReloadTimer);
@@ -252,13 +255,27 @@
     const query = tasksQuery();
     const rows = await api.get(query);
     if (version === tasksRequestVersion && query === tasksQuery()) {
-      setState({ tasks: rows.map(toRow) });
+      if (query === '/api/tasks/my?completed=false') {
+        ++activeTaskCountRequestVersion;
+        lastActiveTaskCountAt = Date.now();
+        setState({ tasks: rows.map(toRow), myActiveTaskCount: rows.length });
+      } else setState({ tasks: rows.map(toRow) });
     }
+  }
+
+  async function loadMyActiveTaskCount(force = false) {
+    if (!force && Date.now() - lastActiveTaskCountAt < 10000) return;
+    const version = ++activeTaskCountRequestVersion;
+    const rows = await api.get('/api/tasks/my?completed=false');
+    if (version !== activeTaskCountRequestVersion) return;
+    lastActiveTaskCountAt = Date.now();
+    setState({ myActiveTaskCount: rows.length });
   }
 
   async function reloadData() {
     clearTimeout(journalReloadTimer);
-    const [groups] = await Promise.all([api.get('/api/groups'), loadJournal(), loadTasks()]);
+    const countRefresh = state.tasksView === 'my-active' ? Promise.resolve() : loadMyActiveTaskCount(true);
+    const [groups] = await Promise.all([api.get('/api/groups'), loadJournal(), loadTasks(), countRefresh]);
     setState({ BLOCKS: groups.map(toBlock) });
   }
 
@@ -337,7 +354,7 @@
     const first = new Date(year, mo, 1);
     const startOffset = (first.getDay() + 6) % 7;
     const start = new Date(year, mo, 1 - startOffset);
-    const blockDates = new Set(s.BLOCKS.map((b) => b.date));
+    const blockDates = new Set(s.BLOCKS.filter((b) => b.records > 0).map((b) => b.date));
     const cells = [];
     for (let i = 0; i < 42; i++) {
       const dt = new Date(start);
@@ -618,7 +635,6 @@
       tasksDropdownOpen: !(s.tasksDropdownOpen && s.tasksView === view),
     }));
   };
-  H.onCloseTasksPanel = () => setState({ tasksDropdownOpen: false });
   H.onTaskTabKeydown = (e) => {
     const views = availableTaskViews();
     const index = views.indexOf(e.currentTarget.getAttribute('data-task-view'));
@@ -835,6 +851,8 @@
     try {
       await api.del('/api/journal/' + id);
       setState((s) => ({
+        BLOCKS: s.BLOCKS.map((block) => block.id === row.blockId
+          ? { ...block, records: Math.max(0, block.records - 1) } : block),
         journal: s.journal.filter((r) => r.id !== id),
         tasks: s.tasks.filter((r) => r.id !== id),
         selectedRowId: s.selectedRowId === id ? null : s.selectedRowId,
@@ -1054,8 +1072,30 @@
     }
   };
   H.onLogout = () => { releaseLock(); api.logout(); };
-  H.onToggleMobileMenu = () => setState((s) => ({ mobileMenuOpen: !s.mobileMenuOpen }));
-  H.onCloseMobileMenu = () => setState({ mobileMenuOpen: false });
+  H.onToggleProfile = () => {
+    const open = !state.profileOpen;
+    setState({ profileOpen: open });
+    if (open) loadMyActiveTaskCount().catch(() => {});
+  };
+  H.onOpenMyTasksFromProfile = () => {
+    const alreadyMyTasks = state.tasksView === 'my-active';
+    setState({ profileOpen: false, tasksView: 'my-active', tasksDropdownOpen: true });
+    if (alreadyMyTasks) loadTasks().catch(handleError);
+    requestAnimationFrame(() => {
+      elTaskViewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el(TASK_TAB_IDS['my-active']).focus({ preventScroll: true });
+    });
+  };
+  H.onToggleMobileMenu = () => {
+    const open = !state.mobileMenuOpen;
+    setState({ mobileMenuOpen: open, profileOpen: false });
+    if (open) requestAnimationFrame(() => el('mobileDrawer')?.querySelector('a[href]')?.focus({ preventScroll: true }) || el('mobileDrawer')?.focus({ preventScroll: true }));
+    else elMobileMenuButton.focus({ preventScroll: true });
+  };
+  H.onCloseMobileMenu = () => {
+    setState({ mobileMenuOpen: false });
+    elMobileMenuButton.focus({ preventScroll: true });
+  };
   H.onMobileNewGroup = () => { setState({ mobileMenuOpen: false }); H.onNewGroupMenu(); };
   H.onMobileReferences = () => { setState({ mobileMenuOpen: false }); H.onReferences(); };
   H.onOrgDetails = () => {
@@ -1488,15 +1528,18 @@
 
   function modalOrgHtml(m) {
     const o = m.org || {};
-    const row = (label, value) => '<div class="kv-row"><span class="muted">' + label + '</span><span>' + esc(value || '—') + '</span></div>';
+    const row = (label, value, extraClass = '') => '<div class="kv-row' + extraClass + '"><span class="muted">' + label + '</span><span>' + esc(value || '—') + '</span></div>';
     return '<p class="modal-title">Организация — подробнее</p>' +
       '<div class="kv-list">' +
         row('Наименование', o.name) +
-        row('Адрес', o.address) +
+        row('Адрес', o.address, ' org-detail-address') +
         row('Телефон', o.phone) +
         row('Контактное лицо', o.contact) +
         row('E-Mail', o.email) +
-        row('Примечание', o.note) +
+      '</div>' +
+      '<div class="org-detail-note">' +
+        '<span class="org-detail-note__label">Примечание</span>' +
+        '<div class="org-detail-note__content" tabindex="0" aria-label="Примечание организации">' + esc(o.note || '—') + '</div>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn--primary" type="button" data-click="onCloseModal">Закрыть</button>' +
@@ -1582,7 +1625,7 @@
             formField('e-mail:', s.orgFEmail, 'onOrgFEmail', 'fmail', 100) +
             '<div class="field" data-mk="fnote">' +
               '<span class="field__label">Примечание:</span>' +
-              '<textarea class="input input--sm" rows="4" data-input="onOrgFNote"' + dis + '>' + esc(s.orgFNote) + '</textarea>' +
+              '<textarea class="input input--sm" rows="4" maxlength="1000" data-input="onOrgFNote"' + dis + '>' + esc(s.orgFNote) + '</textarea>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -1601,7 +1644,7 @@
     if (m.type === 'newBlock') { inner = modalNewBlockHtml(m); if (m.step === 'attendees') extraClass = ' jr-modal-card--new-group'; }
     else if (m.type === 'record') { inner = modalRecordHtml(m); extraClass = ' jr-modal-card--record'; }
     else if (m.type === 'note') inner = modalNoteHtml(m);
-    else if (m.type === 'org') inner = modalOrgHtml(m);
+    else if (m.type === 'org') { inner = modalOrgHtml(m); extraClass = ' jr-modal-card--org-detail'; }
     else if (m.type === 'references') { inner = modalReferencesHtml(); extraClass = ' jr-modal-card--wide jr-modal-card--references'; }
 
     const overlayClass = m.type === 'references' ? ' modal-overlay--references' : '';
@@ -1625,14 +1668,15 @@
 
   
   function mobileMenuHtml() {
-    if (!state.mobileMenuOpen) return '';
     const r = state.RIGHTS;
-    return '<div class="scrim" data-mk="mscrim" data-click="onCloseMobileMenu"></div>' +
-      '<div class="menu-pop" data-mk="mpop">' +
-        (r.grpAdd ? '<a class="menu-item menu-item--link" data-mk="mnew" data-modal="newBlock" data-click="onOpenJournalAction" href="' + esc(elNavNewGroup.getAttribute('href')) + '">Новая группа</a>' : '') +
-        (r.menuRefs ? '<a class="menu-item menu-item--link" data-mk="mref" data-modal="references" data-click="onOpenJournalAction" href="' + esc(elNavRefs.getAttribute('href')) + '">Справочники</a>' : '') +
-        (r.menuSettings && state.adminUrl ? '<a class="menu-item menu-item--link" data-mk="musers" href="' + esc(state.adminUrl) + '">Управление пользователями</a>' : '') +
-      '</div>';
+    const open = state.mobileMenuOpen;
+    return '<aside id="mobileDrawer" class="jr-mobile-drawer' + (open ? ' is-open' : '') + '" data-mk="mdrawer" role="dialog" tabindex="-1" aria-label="Меню" aria-hidden="' + !open + '"' + (open ? '' : ' inert') + '>' +
+        '<nav class="jr-mobile-drawer__nav" aria-label="Разделы приложения">' +
+          (r.grpAdd ? '<a class="jr-mobile-drawer__link" data-mk="mnew" data-modal="newBlock" data-click="onOpenJournalAction" href="' + esc(elNavNewGroup.getAttribute('href')) + '">Новая группа</a>' : '') +
+          (r.menuRefs ? '<a class="jr-mobile-drawer__link" data-mk="mref" data-modal="references" data-click="onOpenJournalAction" href="' + esc(elNavRefs.getAttribute('href')) + '">Справочники</a>' : '') +
+          (r.menuSettings && state.adminUrl ? '<a class="jr-mobile-drawer__link" data-mk="musers" href="' + esc(state.adminUrl) + '">Управление пользователями</a>' : '') +
+        '</nav>' +
+      '</aside>';
   }
 
   
@@ -1645,10 +1689,12 @@
   const elMonthLabel = el('monthLabel'), elCalWeekdays = el('calWeekdays'), elCalCells = el('calCells');
   const elSelectedDate = el('selectedDate');
   const elTasksBody = el('tasksBody'), elTasksEmpty = el('tasksEmpty');
-  const elTaskViewPicker = document.querySelector('.task-view-picker');
+  const elTasksScroller = el('tasksScroller');
+  const elTasksScrollbar = el('tasksScrollbar'), elTasksScrollbarThumb = el('tasksScrollbarThumb');
   const elTaskTabsList = document.querySelector('.task-tabs');
+  const elTaskTabIndicator = el('taskTabIndicator');
+  const elTaskPanelReveal = el('taskPanelReveal');
   const elTasksPanel = el('tasksPanel');
-  const elTaskPanelScrim = el('taskPanelScrim');
   const elTaskTabs = TASK_VIEWS.map((view) => el(TASK_TAB_IDS[view]));
   const elJournalBody = el('journalBody'), elJournalEmpty = el('journalEmpty'), elThDelete = el('thDelete');
   const elSearchFio = el('searchFio'), elSearchClear = el('searchClear');
@@ -1658,8 +1704,48 @@
   const elChkNoLimit = el('chkNoLimit');
   const elOrgName = el('orgName'), elOrgPhone = el('orgPhone'), elOrgContact = el('orgContact'), elOrgEmail = el('orgEmail');
   const elNavNewGroup = el('navNewGroup'), elNavRefs = el('navRefs'), elNavUsers = el('navUsers');
+  const elMobileMenuButton = el('mobileMenuButton');
+  const elProfileMenu = el('profileMenu'), elProfileButton = el('profileButton');
+  const elProfileCard = el('profileCard'), elProfileName = el('profileName'), elProfileTaskCount = el('profileTaskCount');
   const elMobileMenu = el('mobileMenu'), elPopovers = el('popovers');
   const elModalRoot = el('modalRoot'), elToastRoot = el('toastRoot');
+  const elTaskViewSection = document.querySelector('.task-view-section');
+  const mobileNavMedia = window.matchMedia('(max-width: 760px)');
+  mobileNavMedia.addEventListener('change', (event) => {
+    if (!event.matches && state.mobileMenuOpen) setState({ mobileMenuOpen: false });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!state.mobileMenuOpen) return;
+    if (event.key === 'Escape') { H.onCloseMobileMenu(); return; }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!state.mobileMenuOpen) return;
+    const drawer = el('mobileDrawer');
+    if (drawer?.contains(event.target) || elMobileMenuButton.contains(event.target)) return;
+    setState({ mobileMenuOpen: false });
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (state.profileOpen && !elProfileMenu.contains(event.target)) {
+      setState({ profileOpen: false });
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !state.profileOpen) return;
+    setState({ profileOpen: false });
+    elProfileButton.focus();
+  });
+
+  if (window.IntersectionObserver && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    elTaskViewSection.classList.add('task-view-section--pending');
+    const taskSectionObserver = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      elTaskViewSection.classList.remove('task-view-section--pending');
+      elTaskViewSection.classList.add('task-view-section--entering');
+      taskSectionObserver.disconnect();
+    }, { threshold: 0.05 });
+    taskSectionObserver.observe(elTaskViewSection);
+  }
 
   elModalRoot.addEventListener('pointerdown', (event) => {
     const target = event.target;
@@ -1675,8 +1761,73 @@
   }
 
   let weekdaysDrawn = false;
-  let renderedTasksView = null;
-  let renderedTasksDropdownOpen = false;
+
+  function updateTasksScrollbar() {
+    const viewport = elTasksScroller.clientHeight;
+    const content = elTasksScroller.scrollHeight;
+    const hasOverflow = content > viewport + 1;
+    elTasksScrollbar.hidden = !hasOverflow;
+    elTasksScroller.parentElement.classList.toggle('has-scrollbar', hasOverflow);
+    if (!hasOverflow || !viewport) return;
+    const trackHeight = elTasksScrollbar.clientHeight;
+    if (!trackHeight) return;
+    const thumbHeight = Math.min(trackHeight, Math.max(18, trackHeight * viewport / content * 0.9));
+    const maxScroll = Math.max(0, content - viewport);
+    const travel = trackHeight - thumbHeight;
+    const progress = maxScroll ? elTasksScroller.scrollTop / maxScroll : 0;
+    elTasksScrollbarThumb.style.height = thumbHeight + 'px';
+    elTasksScrollbarThumb.style.transform = 'translateY(' + Math.max(0, Math.min(travel, travel * progress)) + 'px)';
+    elTasksScrollbar.setAttribute('aria-valuenow', String(Math.round(progress * 100)));
+  }
+
+  let taskScrollbarDrag = null;
+  elTasksScroller.addEventListener('scroll', updateTasksScrollbar, { passive: true });
+  elTasksScrollbar.addEventListener('pointerdown', (event) => {
+    if (event.target === elTasksScrollbarThumb) {
+      taskScrollbarDrag = { y: event.clientY, scrollTop: elTasksScroller.scrollTop };
+      elTasksScrollbarThumb.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    const rect = elTasksScrollbar.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+    elTasksScroller.scrollTop = ratio * (elTasksScroller.scrollHeight - elTasksScroller.clientHeight);
+  });
+  elTasksScrollbarThumb.addEventListener('pointermove', (event) => {
+    if (!taskScrollbarDrag) return;
+    const travel = elTasksScrollbar.clientHeight - elTasksScrollbarThumb.offsetHeight;
+    if (travel <= 0) return;
+    const maxScroll = elTasksScroller.scrollHeight - elTasksScroller.clientHeight;
+    elTasksScroller.scrollTop = taskScrollbarDrag.scrollTop +
+      (event.clientY - taskScrollbarDrag.y) / travel * maxScroll;
+  });
+  const stopTaskScrollbarDrag = () => { taskScrollbarDrag = null; };
+  elTasksScrollbarThumb.addEventListener('pointerup', stopTaskScrollbarDrag);
+  elTasksScrollbarThumb.addEventListener('pointercancel', stopTaskScrollbarDrag);
+  elTasksScrollbar.addEventListener('keydown', (event) => {
+    const page = Math.max(32, elTasksScroller.clientHeight * 0.8);
+    if (event.key === 'ArrowDown') elTasksScroller.scrollTop += 32;
+    else if (event.key === 'ArrowUp') elTasksScroller.scrollTop -= 32;
+    else if (event.key === 'PageDown') elTasksScroller.scrollTop += page;
+    else if (event.key === 'PageUp') elTasksScroller.scrollTop -= page;
+    else if (event.key === 'Home') elTasksScroller.scrollTop = 0;
+    else if (event.key === 'End') elTasksScroller.scrollTop = elTasksScroller.scrollHeight;
+    else return;
+    event.preventDefault();
+  });
+  if (window.ResizeObserver) new ResizeObserver(updateTasksScrollbar).observe(elTasksScroller);
+  window.addEventListener('resize', updateTasksScrollbar);
+
+  function positionTaskTabIndicator() {
+    const activeTab = elTaskTabs.find((tab) => !tab.hidden && tab.getAttribute('aria-selected') === 'true');
+    if (!activeTab) return;
+    const inset = availableTaskViews().includes('others') ? -5 : 0;
+    const tabsRect = elTaskTabsList.getBoundingClientRect();
+    const tabRect = activeTab.getBoundingClientRect();
+    elTaskTabIndicator.style.left = (tabRect.left - tabsRect.left + inset) + 'px';
+    elTaskTabIndicator.style.width = Math.max(0, tabRect.width - inset * 2) + 'px';
+    elTaskTabIndicator.classList.add('is-ready');
+  }
 
   function render() {
     const s = state;
@@ -1689,6 +1840,12 @@
     elApp.hidden = false;
 
     const r = s.RIGHTS;
+    elMobileMenuButton.setAttribute('aria-expanded', String(s.mobileMenuOpen));
+    elMobileMenuButton.setAttribute('aria-label', s.mobileMenuOpen ? 'Закрыть меню' : 'Открыть меню');
+    elProfileButton.setAttribute('aria-expanded', String(s.profileOpen));
+    elProfileCard.hidden = !s.profileOpen;
+    elProfileName.textContent = s.me?.fio || '—';
+    elProfileTaskCount.textContent = s.myActiveTaskCount == null ? '—' : String(s.myActiveTaskCount);
     elNavNewGroup.hidden = !r.grpAdd;
     elNavRefs.hidden = !r.menuRefs;
     elNavUsers.hidden = !(r.menuSettings && s.adminUrl);
@@ -1726,32 +1883,22 @@
     elCalToBtn.disabled = s.noDateLimit;
 
     const taskViews = availableTaskViews();
-    elTaskViewPicker.classList.toggle('is-open', s.tasksDropdownOpen);
-    elTaskTabsList.classList.toggle('task-tabs--centered', !taskViews.includes('others'));
-    elTasksPanel.hidden = !s.tasksDropdownOpen;
-    elTaskPanelScrim.hidden = !s.tasksDropdownOpen;
-    if (s.tasksDropdownOpen && !renderedTasksDropdownOpen) {
-      elTasksPanel.classList.remove('task-panel--rising');
-      void elTasksPanel.offsetWidth;
-      elTasksPanel.classList.add('task-panel--rising');
-    }
-    renderedTasksDropdownOpen = s.tasksDropdownOpen;
+    elTaskTabsList.classList.add('task-tabs--centered');
+    elTaskPanelReveal.classList.toggle('is-open', s.tasksDropdownOpen);
+    elTasksPanel.inert = !s.tasksDropdownOpen;
+    elTasksPanel.setAttribute('aria-hidden', String(!s.tasksDropdownOpen));
     elTaskTabs.forEach((tab) => {
       const view = tab.getAttribute('data-task-view');
       const visible = taskViews.includes(view);
       const selected = view === s.tasksView;
       tab.hidden = !visible;
       tab.setAttribute('aria-selected', String(selected));
+      tab.setAttribute('aria-expanded', String(selected && s.tasksDropdownOpen));
       tab.tabIndex = selected && visible ? 0 : -1;
     });
+    positionTaskTabIndicator();
     elTasksPanel.setAttribute('aria-labelledby', TASK_TAB_IDS[s.tasksView]);
     elTasksPanel.dataset.view = s.tasksView;
-    if (renderedTasksView !== s.tasksView) {
-      elTasksPanel.classList.remove('task-panel--rising');
-      void elTasksPanel.offsetWidth;
-      elTasksPanel.classList.add('task-panel--rising');
-      renderedTasksView = s.tasksView;
-    }
     setCheck(elChkNoLimit, s.noDateLimit);
 
     
@@ -1765,6 +1912,7 @@
     const tasks = s.tasks;
     patchRows(elTasksBody, tasksHtml());
     elTasksEmpty.hidden = tasks.length > 0;
+    requestAnimationFrame(updateTasksScrollbar);
 
     const journalRows = getVisibleJournal();
     elThDelete.hidden = isFired() || !r.jrnDel;
@@ -1777,7 +1925,7 @@
     patch(elModalRoot, modalHtml());
     patch(elToastRoot, toastsHtml());
 
-    document.body.classList.toggle('is-locked', !!s.modal);
+    document.body.classList.toggle('is-locked', !!s.modal || (s.mobileMenuOpen && mobileNavMedia.matches));
   }
 
   
@@ -1787,6 +1935,8 @@
 
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', onNotificationMessage);
   bindEvents(document);
+  window.addEventListener('resize', positionTaskTabIndicator);
+  document.fonts?.ready.then(positionTaskTabIndicator);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') autoRefreshOrganizations().catch(() => {});
   });

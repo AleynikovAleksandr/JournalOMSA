@@ -144,8 +144,6 @@ class UserService:
             next_rights = allowed_rights_for_group(
                 group.name, parse_rules(group.rules) if group.rules is not None else DEFAULT_RIGHTS
             )
-            if user.id == self._principal.user_id and MENU_SETTINGS not in next_rights:
-                raise PermissionDenied("Нельзя перевести себя в группу без права «Настройки»")
             user.group = group
             user.rules = format_rules(next_rights)
         user.fio = data.fio.strip()

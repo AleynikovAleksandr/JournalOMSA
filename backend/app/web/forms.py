@@ -139,7 +139,7 @@ class OrganizationForm(ApiForm):
         validators=[Optional(), Length(max=100, message="Не более 100 символов"), Email(message="Неверный e-mail")],
         filters=[_strip],
     )
-    note = StringField(validators=[Optional()])
+    note = TextAreaField(validators=[Optional(), Length(max=1000, message="Не более 1000 символов")])
 
 
 # ---------------------------------------------------------------------------
