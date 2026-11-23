@@ -16,7 +16,6 @@ from core.config import get_settings
 from core.interprocess.client import create_redis
 from core.interprocess.events import EventPublisher, RedisEventPublisher
 from database.session import Database, create_database_app
-from .push_delivery import PushDeliveryService, PushSender, WebPushSender
 
 
 class WorkerRuntime:
@@ -49,15 +48,6 @@ class WorkerRuntime:
 
     def scheduler(self, uow: SqlUnitOfWork) -> NotificationScheduler:
         return NotificationScheduler(uow, NotificationConfig.from_settings(self.settings), self.clock, self.publisher)
-
-    def push_delivery_service(self, sender: PushSender | None = None) -> PushDeliveryService:
-        return PushDeliveryService(
-            settings=self.settings,
-            database=self.database,
-            unit_of_work_factory=self.unit_of_work,
-            clock=self.clock,
-            sender=sender or WebPushSender(self.settings),
-        )
 
 
 _runtime: WorkerRuntime | None = None

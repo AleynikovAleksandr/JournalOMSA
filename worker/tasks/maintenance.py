@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from worker.celery_app import celery_app
-from worker.services.runtime import WorkerRuntime, get_runtime
+from worker.runtime import WorkerRuntime, get_runtime
 
 logger = logging.getLogger(__name__)
 
