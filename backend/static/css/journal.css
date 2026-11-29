@@ -30,6 +30,20 @@ input:focus, textarea:focus { outline: none; }
 input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 
 .app { min-height: 100vh; display: flex; flex-direction: column; }
+.app.jr-app--entering > .jr-header,
+.app.jr-app--entering > .jr-main-grid > .col {
+  animation: jrAppSectionEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.app.jr-app--entering > .jr-main-grid > .col:first-child { animation-delay: 35ms; }
+.app.jr-app--entering > .jr-main-grid > .col:last-child { animation-delay: 70ms; }
+@keyframes jrAppSectionEnter {
+  from { opacity: 0.72; }
+  to { opacity: 1; }
+}
+@keyframes jrAppSectionFade {
+  from { opacity: 0.9; }
+  to { opacity: 1; }
+}
 .muted { color: #7d8187; }
 
 .jr-header {
@@ -126,7 +140,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 .icon-btn:hover { background: #f2f2f3; }
 .jr-profile-button {
   width: auto; height: 26px; padding: 0 6px; gap: 3px;
-  border: 0.5px solid #536070; border-radius: 999px;
+  border: 0.25px solid #536070; border-radius: 999px;
   font: inherit; font-size: 11px; white-space: nowrap;
 }
 .jr-profile-button svg { width: 16px; height: 16px; }
@@ -947,6 +961,10 @@ textarea.input {
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
 
 @media (prefers-reduced-motion: reduce) {
+  .app.jr-app--entering > .jr-header,
+  .app.jr-app--entering > .jr-main-grid > .col {
+    animation: jrAppSectionFade 140ms ease-out both;
+  }
   .toast, .jtab:hover::after, .jr-profile-card { animation: none; }
   .task-view-section--pending { opacity: 1; transform: none; }
   .task-view-section--entering { animation: none; }

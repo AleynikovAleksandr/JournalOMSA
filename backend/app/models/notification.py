@@ -13,6 +13,8 @@ from app.models.journal import JournalRecord
 from app.models.types import UTCDateTime
 from database.session import db
 
+DEFAULT_NOTIFICATION_INTERVAL_SECONDS = 60
+
 
 class NotificationKind(StrEnum):
     """Вид события по таблице ТЗ, п. 2.2."""
@@ -26,6 +28,22 @@ class NotificationKind(StrEnum):
 
 
 _KINDS = ", ".join(f"'{kind.value}'" for kind in NotificationKind)
+
+
+class NotificationDeliverySettings(db.Model):
+    """Единая пауза между уведомлениями для всех пользователей."""
+
+    __tablename__ = "TNotificationDeliverySettings"
+    __table_args__ = (
+        CheckConstraint("interval_seconds BETWEEN 0 AND 86399", name="interval_seconds"),
+        {"comment": "Настройки интервала доставки уведомлений"},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    interval_seconds: Mapped[int] = mapped_column(
+        default=DEFAULT_NOTIFICATION_INTERVAL_SECONDS,
+        server_default=str(DEFAULT_NOTIFICATION_INTERVAL_SECONDS),
+    )
 
 
 class Notification(db.Model):

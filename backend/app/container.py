@@ -28,6 +28,7 @@ from app.services.inspections.tasks import TaskService
 from app.services.reminders.notifications import NotificationService
 from app.services.reminders.scheduler import NotificationConfig, NotificationScheduler
 from app.services.user_management.user_groups import UserGroupService
+from app.services.user_management.admin_settings import AdminSettingsService
 from app.services.user_management.users import UserService
 from app.web.form_gateway import FormGateway
 from casbin_security.enforcer import CasbinAccessControl
@@ -163,3 +164,6 @@ class Container:
 
     def user_group_service(self, uow: SqlUnitOfWork, principal: Principal) -> UserGroupService:
         return UserGroupService(uow, principal, self.access)
+
+    def admin_settings_service(self, uow: SqlUnitOfWork, principal: Principal) -> AdminSettingsService:
+        return AdminSettingsService(uow, principal, self.access, self.portal.portal)

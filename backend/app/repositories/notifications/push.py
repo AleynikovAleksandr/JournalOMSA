@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, exists, select
+from sqlalchemy import delete, exists, func, or_, select
 
 from app.models.auth import RefreshToken
 from app.models.journal import JournalRecord
-from app.models.notification import Notification, NotificationKind, PushDelivery, PushSubscription
+from app.models.notification import (
+    DEFAULT_NOTIFICATION_INTERVAL_SECONDS,
+    Notification,
+    NotificationKind,
+    PushDelivery,
+    PushSubscription,
+)
 from app.models.references import Solution
 from app.models.user import User
 from app.repositories.base import SqlRepository
@@ -31,7 +37,9 @@ class PushRepository(SqlRepository):
     def delete(self, subscription: PushSubscription) -> None:
         self._session.delete(subscription)
 
-    def due(self, now: datetime, *, limit: int = 100) -> list[tuple[Notification, PushSubscription]]:
+    def due(
+        self, now: datetime, *, interval_seconds: int = DEFAULT_NOTIFICATION_INTERVAL_SECONDS, limit: int = 100
+    ) -> list[tuple[Notification, PushSubscription]]:
         """Только ожидающие уведомления текущему исполнителю с действующей web-сессией."""
         active_session = exists(
             select(RefreshToken.id).where(
@@ -47,6 +55,13 @@ class PushRepository(SqlRepository):
                 PushDelivery.subscription_id == PushSubscription.id,
             )
         )
+        last_user_delivery = (
+            select(func.max(PushDelivery.delivered_at))
+            .join(PushSubscription, PushSubscription.id == PushDelivery.subscription_id)
+            .where(PushSubscription.user_uuid == Notification.user_uuid)
+            .correlate(Notification)
+            .scalar_subquery()
+        )
         stmt = (
             select(Notification, PushSubscription)
             .join(JournalRecord, Notification.journal_id == JournalRecord.id)
@@ -61,6 +76,10 @@ class PushRepository(SqlRepository):
                 Solution.is_final.is_(False),
                 active_session,
                 ~delivered,
+                or_(
+                    last_user_delivery.is_(None),
+                    last_user_delivery <= now - timedelta(seconds=interval_seconds),
+                ),
             )
             .order_by(Notification.fire_at, Notification.id, PushSubscription.id)
             .limit(limit)

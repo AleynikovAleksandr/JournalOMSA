@@ -9,8 +9,9 @@ from uuid import uuid4
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.models.notification import DEFAULT_NOTIFICATION_INTERVAL_SECONDS, NotificationDeliverySettings
 from app.models.organization import Organization
-from app.models.references import Category, Solution, TypeCheck
+from app.models.references import BUILTIN_CATEGORY_NAMES, Category, Solution, TypeCheck
 from app.models.user import User, UserGroup
 from app.schemas.settings import Settings
 from app.services.access_control.principal import ADMIN_GROUP_NAME, SYSTEM_ADMIN_FIO
@@ -23,7 +24,7 @@ from database.session import Database, create_database_app
 
 logger = logging.getLogger("omsa.initial_data")
 
-CATEGORIES = tuple(f"Категория {number}" for number in range(1, 9))
+CATEGORIES = BUILTIN_CATEGORY_NAMES
 TYPE_CHECKS = ("ПФО", "Физо", "ЗУН")
 SOLUTIONS = (("Готов", True), ("В процессе", False))
 STARTUP_USER_GROUPS = (
@@ -52,10 +53,17 @@ class InitialDataSeeder:
         *,
         user_groups: tuple[tuple[str, bool], ...] = STARTUP_USER_GROUPS,
     ) -> None:
-        self._add_missing(Category, ({"name": name} for name in CATEGORIES))
+        if self.session.scalar(select(Category.id).limit(1)) is None:
+            self._add_missing(Category, ({"name": name, "is_system": True} for name in CATEGORIES))
+        for category in self.session.scalars(select(Category).where(Category.name.in_(CATEGORIES))):
+            category.is_system = True
         self._add_missing(TypeCheck, ({"name": name} for name in TYPE_CHECKS))
         self._add_missing(Solution, ({"name": name, "is_final": is_final} for name, is_final in SOLUTIONS))
         self._add_missing(UserGroup, ({"name": name, "is_archive": is_archive} for name, is_archive in user_groups))
+        if self.session.get(NotificationDeliverySettings, 1) is None:
+            self.session.add(
+                NotificationDeliverySettings(id=1, interval_seconds=DEFAULT_NOTIFICATION_INTERVAL_SECONDS)
+            )
         self.session.flush()
         admin_group = self.session.scalar(select(UserGroup).where(UserGroup.name == ADMIN_GROUP_NAME))
         if admin_group is not None and admin_group.rules is None:

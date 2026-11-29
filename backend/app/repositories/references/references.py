@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import exists, func, select
 
+from app.models.journal import JournalRecord
 from app.models.references import Category, Option, Solution, TypeCheck
 from app.repositories.base import SqlRepository
 
@@ -23,6 +24,21 @@ class ReferenceRepository(SqlRepository):
 
     def add_category(self, item: Category) -> None:
         self._session.add(item)
+
+    def category_name_taken(self, name: str) -> bool:
+        normalized = name.casefold()
+        return any(item.name.casefold() == normalized for item in self.categories())
+
+    def category_is_used(self, category_id: int) -> bool:
+        return self._session.scalar(
+            select(exists().where(JournalRecord.category_id == category_id))
+        ) or False
+
+    def category_count(self) -> int:
+        return int(self._session.scalar(select(func.count()).select_from(Category)) or 0)
+
+    def delete_category(self, item: Category) -> None:
+        self._session.delete(item)
 
     def add_type_check(self, item: TypeCheck) -> None:
         self._session.add(item)

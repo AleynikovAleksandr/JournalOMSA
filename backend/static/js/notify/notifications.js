@@ -3,6 +3,7 @@
 
   const POLL_INTERVAL_MS = 10 * 1000;
   const STORE_KEY = 'omsa_shown_notifications';
+  const LAST_SHOWN_AT_KEY = 'omsa_last_notification_display_at';
   const STORE_LIMIT = 500;
 
   class ShownStore {
@@ -15,6 +16,17 @@
         this.ids = [];
       }
       this.set = new Set(this.ids);
+      this.lastDisplayedAt = this.readLastDisplayedAt();
+    }
+    readLastDisplayedAt() {
+      try {
+        const value = Number(global.localStorage.getItem(LAST_SHOWN_AT_KEY));
+        return Number.isFinite(value) && value > 0 ? value : 0;
+      } catch (e) { return 0; }
+    }
+    markDisplayed(timestamp) {
+      this.lastDisplayedAt = timestamp;
+      try { global.localStorage.setItem(LAST_SHOWN_AT_KEY, String(timestamp)); } catch (e) {}
     }
     has(id) { return this.set.has(id); }
     add(id) {
@@ -87,6 +99,12 @@
       this.polling = false;
       this.pollTimer = null;
       this.workerRegistration = null;
+      this.intervalSeconds = 60;
+      this.deliveryConfigLoadedAt = 0;
+      this.queue = [];
+      this.queuedIds = new Set();
+      this.queueTimer = null;
+      this.displaying = false;
     }
 
     static permission() {
@@ -95,6 +113,7 @@
     }
 
     async start() {
+      await this.loadDeliveryConfig();
       if (NotificationCenter.permission() === 'granted' && 'serviceWorker' in navigator) {
         this.getWorker().then((registration) => registration.update()).catch(() => {});
       }
@@ -161,21 +180,73 @@
       if (this.polling) return;
       this.polling = true;
       try {
+        if (Date.now() - this.deliveryConfigLoadedAt > 15000) await this.loadDeliveryConfig();
         const list = await this.api.get('/api/notifications/pending');
-        await Promise.all(list.map(async (n) => {
-          if (this.shown.has(n.id)) return;
-          await this.display(n);
-        }));
+        list.forEach((item) => {
+          if (this.shown.has(item.id) || this.queuedIds.has(item.id)) return;
+          this.queue.push(item);
+          this.queuedIds.add(item.id);
+        });
+        this.queue.sort((a, b) => String(a.fire_at).localeCompare(String(b.fire_at)) || a.id - b.id);
+        this.pumpQueue();
       } catch (e) {
       } finally {
         this.polling = false;
       }
     }
 
-    async display(n) {
-      if (NotificationCenter.permission() === 'granted' && await this.showSystem(n)) {
-        this.shown.add(n.id);
+    async loadDeliveryConfig() {
+      const previousInterval = this.intervalSeconds;
+      try {
+        const config = await this.api.get('/api/notifications/delivery-config');
+        const interval = Number(config.interval_seconds);
+        if (Number.isInteger(interval) && interval >= 0 && interval <= 86399) {
+          this.intervalSeconds = interval;
+        }
+      } catch (e) {
+      } finally {
+        this.deliveryConfigLoadedAt = Date.now();
       }
+      if (this.intervalSeconds !== previousInterval && this.queueTimer !== null) {
+        clearTimeout(this.queueTimer);
+        this.queueTimer = null;
+        this.pumpQueue();
+      }
+    }
+
+    async pumpQueue() {
+      if (this.displaying || this.queueTimer !== null || !this.queue.length) return;
+      while (this.queue.length && this.shown.has(this.queue[0].id)) {
+        const old = this.queue.shift();
+        this.queuedIds.delete(old.id);
+      }
+      if (!this.queue.length) return;
+      const persistedLastAt = this.shown.readLastDisplayedAt();
+      const lastDisplayedAt = Math.max(this.shown.lastDisplayedAt, persistedLastAt);
+      const waitMs = lastDisplayedAt + this.intervalSeconds * 1000 - Date.now();
+      if (waitMs > 0) {
+        this.queueTimer = setTimeout(() => {
+          this.queueTimer = null;
+          this.pumpQueue();
+        }, waitMs);
+        return;
+      }
+      this.displaying = true;
+      const item = this.queue.shift();
+      this.queuedIds.delete(item.id);
+      try {
+        if (await this.display(item)) {
+          this.shown.add(item.id);
+          this.shown.markDisplayed(Date.now());
+        }
+      } finally {
+        this.displaying = false;
+        this.pumpQueue();
+      }
+    }
+
+    async display(n) {
+      return NotificationCenter.permission() === 'granted' && await this.showSystem(n);
     }
 
     async showSystem(n) {

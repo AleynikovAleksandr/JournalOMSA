@@ -9,6 +9,7 @@ from app.models.auth import RefreshToken
 from app.models.journal import CheckGroup, JournalRecord
 from app.models.notification import (
     Notification,
+    NotificationDeliverySettings,
     NotificationKind,
     NotificationSubscription,
     PushDelivery,
@@ -23,6 +24,7 @@ ALL_MODELS = (
     CheckGroup,
     JournalRecord,
     Notification,
+    NotificationDeliverySettings,
     NotificationSubscription,
     PushDelivery,
     PushSubscription,

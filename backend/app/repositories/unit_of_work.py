@@ -17,6 +17,7 @@ from app.repositories.journal.check_groups import CheckGroupRepository
 from app.repositories.journal.records import JournalRepository
 from app.repositories.notifications.notifications import NotificationRepository
 from app.repositories.notifications.push import PushRepository
+from app.repositories.notifications.settings import NotificationSettingsRepository
 from app.repositories.notifications.subscriptions import SubscriptionRepository
 from app.repositories.references.organizations import OrganizationRepository
 from app.repositories.references.references import ReferenceRepository
@@ -39,6 +40,7 @@ class SqlUnitOfWork:
         self.notifications = NotificationRepository(session)
         self.subscriptions = SubscriptionRepository(session)
         self.push = PushRepository(session)
+        self.notification_settings = NotificationSettingsRepository(session)
         self._after_commit: list[Callable[[], None]] = []
 
     def after_commit(self, callback: Callable[[], None]) -> None:

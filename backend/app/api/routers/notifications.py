@@ -7,10 +7,22 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 
 from app.api.deps import ContainerDep, PrincipalDep, UowDep, form, user_agent
-from app.schemas.responses import NotificationOut, SubscriptionOut
+from app.models.notification import DEFAULT_NOTIFICATION_INTERVAL_SECONDS
+from app.schemas.responses import NotificationOut, PermissionDenied, SubscriptionOut
+from app.schemas.settings import Portal
 from app.web.forms import CsrfOnlyForm, SubscribeForm
 
 router = APIRouter(prefix="/notifications", tags=["Уведомления"])
+
+
+@router.get("/delivery-config")
+def delivery_config(principal: PrincipalDep, container: ContainerDep, uow: UowDep):
+    if container.portal.portal is not Portal.WEB:
+        raise PermissionDenied("Настройки доставки доступны только в журнале")
+    settings = uow.notification_settings.get()
+    return {
+        "interval_seconds": DEFAULT_NOTIFICATION_INTERVAL_SECONDS if settings is None else settings.interval_seconds
+    }
 
 
 @router.get("/push-config")

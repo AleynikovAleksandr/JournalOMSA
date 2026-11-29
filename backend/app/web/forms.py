@@ -19,7 +19,7 @@ from wtforms import (
     StringField,
     TextAreaField,
 )
-from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional, Regexp
+from wtforms.validators import DataRequired, Email, InputRequired, Length, NumberRange, Optional, Regexp
 
 from app.services.access_control.rights import RIGHT_KEYS
 from app.services.authentication.passwords import MIN_PASSWORD_LENGTH
@@ -193,6 +193,19 @@ class RightsForm(ApiForm):
 class UserGroupForm(ApiForm):
     name = StringField(
         validators=[_required("Укажите название группы"), Length(max=150, message="Не более 150 символов")],
+        filters=[_strip],
+    )
+
+
+class NotificationIntervalForm(ApiForm):
+    interval_seconds = IntegerField(
+        validators=[InputRequired(message="Укажите интервал"), NumberRange(min=0, max=86399)],
+    )
+
+
+class CategoryForm(ApiForm):
+    name = StringField(
+        validators=[_required("Укажите название категории"), Length(max=100, message="Не более 100 символов")],
         filters=[_strip],
     )
 

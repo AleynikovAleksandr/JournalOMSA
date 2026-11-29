@@ -21,4 +21,10 @@ def login():
 def users():
     # Данные пользователей страница получает через API, которое проверяет JWT
     # и право «Настройки» (menuSettings) при каждом запросе
-    return render_template("user_management.html")
+    return render_template("user_management.html", settings_route=False)
+
+
+@admin_pages.get("/users/notification-settings")
+def user_notification_settings():
+    # Тот же интерфейс открывает настройки сразу, сохраняя прямую Flask-ссылку.
+    return render_template("user_management.html", settings_route=True)

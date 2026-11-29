@@ -8,12 +8,6 @@
   const DATA_REFRESH_MS = 60 * 1000;
   const LOCK_HEARTBEAT_MS = 120 * 1000;
 
-  
-
-
-  
-
-
   function dateKey(dt) {
     const y = dt.getFullYear();
     const m = String(dt.getMonth() + 1).padStart(2, '0');
@@ -34,15 +28,11 @@
   const parseKey = (key) => { const p = key.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
   const monthOf = (key) => { const d = parseKey(key); return new Date(d.getFullYear(), d.getMonth(), 1); };
 
-  
   const TYPE_CLASS = { 'ПФО': 'tag--pfo', 'Физо': 'tag--fizo', 'ЗУН': 'tag--zun' };
   const typeClass = (name) => TYPE_CLASS[name] || 'tag--zun';
   const statusClass = (final) => (final ? 'ready' : 'process');
   const TASK_VIEWS = ['my-active', 'completed', 'my-all', 'others'];
   const TASK_TAB_IDS = { 'my-active': 'taskTabMy', completed: 'taskTabCompleted', 'my-all': 'taskTabAll', others: 'taskTabOthers' };
-
-  
-
 
   const toRow = (r) => ({
     id: r.id, blockId: r.group_id, date: r.date, time: r.time,
@@ -56,33 +46,72 @@
   const orgById = (list) => Object.fromEntries(list.map((o) => [o.id, o]));
   const nameById = (list, id) => { const x = list.find((i) => i.id === id); return x ? x.name : '—'; };
 
-  function formatRussianPhone(value, cursor) {
-    const text = String(value || '');
-    const digits = text.replace(/\D/g, '').slice(0, 11);
-    const digitsBeforeCursor = text.slice(0, cursor).replace(/\D/g, '').length;
-    if (!digits) return { value: '', cursor: 0 };
-
-    const local = digits.slice(1);
-    let formatted = '+' + digits[0];
-    if (local.length) formatted += ' (' + local.slice(0, 3);
-    if (local.length >= 3) formatted += ')';
-    if (local.length > 3) formatted += ' ' + local.slice(3, 6);
-    if (local.length > 6) formatted += '-' + local.slice(6, 8);
-    if (local.length > 8) formatted += '-' + local.slice(8, 10);
-    let nextCursor = 1;
-    if (digitsBeforeCursor > 0) {
-      let seenDigits = 0;
-      for (let i = 1; i < formatted.length; i += 1) {
-        if (/\d/.test(formatted[i])) seenDigits += 1;
-        nextCursor = i + 1;
-        if (seenDigits >= digitsBeforeCursor) break;
-      }
+  class OrganizationDirectory {
+    constructor() {
+      this.organizations = [];
     }
-    return { value: formatted, cursor: nextCursor };
+
+    setOrganizations(organizations) {
+      this.organizations = organizations;
+    }
+
+    findExact(value) {
+      const normalized = this.normalize(value);
+      if (!normalized) return null;
+
+      return this.organizations.find((organization) => this.normalize(organization.name) === normalized) || null;
+    }
+
+    search(query) {
+      const normalized = this.normalize(query);
+      return this.organizations.filter((organization) =>
+        !normalized || this.normalize(organization.name).includes(normalized));
+    }
+
+    normalize(value) {
+      return String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
+    }
   }
 
-  
+  class RussianPhoneFormatter {
+    format(value, cursor) {
+      const text = String(value || '');
+      const digits = text.replace(/\D/g, '').slice(0, 11);
+      if (!digits) return { value: '', cursor: 0 };
 
+      const digitsBeforeCursor = text.slice(0, cursor).replace(/\D/g, '').length;
+      const formatted = this.formatDigits(digits);
+      return {
+        value: formatted,
+        cursor: this.cursorAfterDigits(formatted, digitsBeforeCursor),
+      };
+    }
+
+    formatDigits(digits) {
+      const local = digits.slice(1);
+      let formatted = '+' + digits[0];
+      if (local.length) formatted += ' (' + local.slice(0, 3);
+      if (local.length >= 3) formatted += ')';
+      if (local.length > 3) formatted += ' ' + local.slice(3, 6);
+      if (local.length > 6) formatted += '-' + local.slice(6, 8);
+      if (local.length > 8) formatted += '-' + local.slice(8, 10);
+      return formatted;
+    }
+
+    cursorAfterDigits(formatted, targetDigitCount) {
+      if (!targetDigitCount) return 1;
+
+      let digitsSeen = 0;
+      for (let index = 1; index < formatted.length; index += 1) {
+        const charCode = formatted.charCodeAt(index);
+        if (charCode >= 48 && charCode <= 57) digitsSeen += 1;
+        if (digitsSeen >= targetDigitCount) return index + 1;
+      }
+      return formatted.length;
+    }
+  }
+
+  const russianPhoneFormatter = new RussianPhoneFormatter();
 
   const state = {
     dataLoaded: false,
@@ -94,7 +123,7 @@
     searchFio: '', executorFilter: 'all', dateFrom: '', dateTo: '', noDateLimit: true, searchActive: false,
     tasksView: 'my-active', tasksDropdownOpen: false, execDropdownOpen: false,
     profileOpen: false,
-    timeDropdownOpen: false, draftRecordId: null, mobileMenuOpen: false,
+    timeDropdownOpen: false, mobileMenuOpen: false,
     openDD: null, ddRowIndex: null, openTaskDD: null, taskDDPos: { top: 0, left: 0 },
     openCal: null, calRowIndex: null, calMonth: new Date(), calPos: { top: 0, left: 0 },
     timeRowIndex: null,
@@ -103,6 +132,77 @@
     orgFName: '', orgFAddress: '', orgFPhone: '', orgFContact: '', orgFEmail: '', orgFNote: '',
     modal: null, routeModal: null, saving: false, toasts: [],
   };
+
+  const organizationDirectory = new OrganizationDirectory();
+
+  class JournalAccessPolicy {
+    constructor(getState) {
+      this.getState = getState;
+    }
+
+    isFired() {
+      const { me } = this.getState();
+      return !!(me && me.is_fired);
+    }
+
+    canViewOtherTasks() {
+      const { me } = this.getState();
+      return !!(me && me.can_view_other_tasks);
+    }
+
+    availableTaskViews() {
+      return this.canViewOtherTasks()
+        ? TASK_VIEWS
+        : TASK_VIEWS.filter((view) => view !== 'others');
+    }
+
+    myId() {
+      const { me } = this.getState();
+      return me ? me.id : null;
+    }
+
+    ownOnlyOk(row) {
+      const { RIGHTS } = this.getState();
+      return !RIGHTS.jrnOwnOnly || row.executorId === this.myId();
+    }
+
+    canEditCard(row) {
+      const { RIGHTS } = this.getState();
+      return !!RIGHTS.grpEdit || (!!RIGHTS.jrnOwnOnly && row.executorId === this.myId());
+    }
+
+    canEditFields(row) {
+      return !this.isFired() && this.canEditCard(row) && this.ownOnlyOk(row);
+    }
+
+    canChangeStatus(row) {
+      const { me, RIGHTS } = this.getState();
+      const own = row.executorId === this.myId();
+      return !this.isFired() &&
+        (!!RIGHTS.jrnStatusOnly ||
+          !!me?.is_system_admin ||
+          (!!RIGHTS.jrnOwnOnly && own) ||
+          (this.canViewOtherTasks() && !!RIGHTS.grpEdit)) &&
+        (own || this.canViewOtherTasks());
+    }
+
+    canDelete(row) {
+      const { RIGHTS } = this.getState();
+      return !this.isFired() && !!RIGHTS.jrnDel && this.ownOnlyOk(row);
+    }
+
+    canCreateRecords() {
+      const { RIGHTS } = this.getState();
+      return !this.isFired() && (!RIGHTS.jrnStatusOnly || !!RIGHTS.grpAdd);
+    }
+
+    canAddToGroup() {
+      const { RIGHTS } = this.getState();
+      return this.canCreateRecords() && !!RIGHTS.grpAdd;
+    }
+  }
+
+  const accessPolicy = new JournalAccessPolicy(() => state);
 
   function setState(patch) {
     const previousJournalQuery = journalQuery();
@@ -126,7 +226,7 @@
     return {
       key: nextAttesteeKey++, date: m.date, time: m.time, typeId: m.typeId,
       typeName: m.typeName, fio: '', categoryId: null,
-      categoryName: '', orgId: null,
+      categoryName: '', orgId: null, orgQuery: '',
       executorId: null, executorName: '',
       statusId: st ? st.id : null, statusName: st ? st.name : '', note: '',
     };
@@ -144,45 +244,30 @@
     setState((s) => ({ modal: { ...s.modal, activeAttesteeIndex: index,
       attendees: s.modal.attendees.map((row, i) => i === index ? { ...row, ...patch } : row) } }));
   }
+  function openAttesteeOrgDropdown(input, index, rowPatch = null) {
+    const rect = input.getBoundingClientRect();
+    setState((s) => ({
+      modal: { ...s.modal, activeAttesteeIndex: index,
+        attendees: s.modal.attendees.map((row, i) => i === index && rowPatch ? { ...row, ...rowPatch } : row) },
+      openDD: 'org', ddRowIndex: index,
+      ddPos: { top: rect.bottom + 6, left: rect.left, width: rect.width },
+      timeDropdownOpen: false, openCal: null,
+    }));
+  }
   function activeAttesteeIndex(target) {
     if (target.hasAttribute('data-row')) return Number(target.getAttribute('data-row'));
     return null;
   }
 
-  
-
-
-  const isFired = () => !!(state.me && state.me.is_fired);
-  const canViewOtherTasks = () => !!(state.me && state.me.can_view_other_tasks);
-  const availableTaskViews = () => canViewOtherTasks()
-    ? TASK_VIEWS
-    : TASK_VIEWS.filter((view) => view !== 'others');
-  const myId = () => (state.me ? state.me.id : null);
-  const ownOnlyOk = (row) => !state.RIGHTS.jrnOwnOnly || row.executorId === myId();
-  const canEditCard = (row) => !!state.RIGHTS.grpEdit || (!!state.RIGHTS.jrnOwnOnly && row.executorId === myId());
-  const canEditFields = (row) => !isFired() && canEditCard(row) && ownOnlyOk(row);
-  const canChangeStatus = (row) => {
-    const own = row.executorId === myId();
-    return !isFired() &&
-      (!!state.RIGHTS.jrnStatusOnly ||
-        !!state.me?.is_system_admin ||
-        (!!state.RIGHTS.jrnOwnOnly && own) ||
-        (canViewOtherTasks() && !!state.RIGHTS.grpEdit)) &&
-      (own || canViewOtherTasks());
-  };
-  const canDelete = (row) => !isFired() && !!state.RIGHTS.jrnDel && ownOnlyOk(row);
-  const canCreateRecords = () => !isFired() && (!state.RIGHTS.jrnStatusOnly || !!state.RIGHTS.grpAdd);
-  const canAddToGroup = () => canCreateRecords() && !!state.RIGHTS.grpAdd;
-
   function applyMe(user) {
     const previousTasksQuery = tasksQuery();
     const rights = {};
-    
+
     if (!user.is_fired) user.rights.forEach((k) => { rights[k] = true; });
     state.me = user;
     state.RIGHTS = rights;
     state.adminUrl = user.links && user.links.admin ? user.links.admin : '';
-    if (!canViewOtherTasks() && state.tasksView === 'others') {
+    if (!accessPolicy.canViewOtherTasks() && state.tasksView === 'others') {
       state.tasksView = 'my-active';
     }
     if (state.dataLoaded) {
@@ -192,10 +277,8 @@
   }
   api.onSession((data) => applyMe(data.user));
 
-  
-
-
   function applyOrganizations(list) {
+    organizationDirectory.setOrganizations(list);
     setState({ ORGANIZATIONS: list, ORG_BY_ID: orgById(list) });
   }
 
@@ -206,6 +289,16 @@
     state.STATUSES = refs.solutions;
     state.EXECUTORS = refs.executors;
     applyOrganizations(orgs);
+  }
+
+  async function refreshReferences() {
+    const refs = await api.get('/api/references');
+    setState({
+      TYPES: refs.type_checks,
+      CATEGORIES: refs.categories,
+      STATUSES: refs.solutions,
+      EXECUTORS: refs.executors,
+    });
   }
 
   function journalQuery() {
@@ -286,7 +379,6 @@
     }));
   }
 
-  
   async function bootstrap() {
     try {
       const session = await api.refresh();
@@ -314,7 +406,7 @@
       const groupId = Number(urlParams.get('group_id'));
       if (Number.isSafeInteger(groupId) && groupId > 0) {
         const block = state.BLOCKS.find((item) => item.id === groupId);
-        if (block && canAddToGroup()) openGroupEditor(block, groupId);
+        if (block && accessPolicy.canAddToGroup()) openGroupEditor(block, groupId);
         else {
           window.history.replaceState(null, '', '/journal');
           showToast(block ? 'Недостаточно прав для добавления в группу' : 'Группа не найдена');
@@ -331,11 +423,10 @@
     setInterval(() => {
       refreshToday();
       reloadData().catch(() => {});
+      refreshReferences().catch(() => {});
       autoRefreshOrganizations().catch(() => {});
     }, DATA_REFRESH_MS);
   }
-
-  
 
   function refreshToday() {
     const key = OMSA.time.appToday();
@@ -344,9 +435,6 @@
       ? { todayKey: key, selectedDateKey: key, calendarMonth: monthOf(key) }
       : { todayKey: key }));
   }
-
-  
-
 
   function computeCells() {
     const s = state;
@@ -395,9 +483,6 @@
     showToast((err && err.message) || 'Ошибка сервера');
   }
 
-  
-
-
   let lockTimer = null;
   let lockedRecordId = null;
 
@@ -417,7 +502,7 @@
       await api.post('/api/journal/' + id + '/lock');
       stopLockHeartbeat();
       lockedRecordId = id;
-      
+
       lockTimer = setInterval(() => { api.post('/api/journal/' + id + '/lock').catch(() => {}); }, LOCK_HEARTBEAT_MS);
     } catch (err) {
       if (err.status === 423) {
@@ -428,12 +513,9 @@
     }
   }
 
-  
-
-
   function openRecord(row) {
-    const editable = canEditFields(row);
-    const statusEditable = canChangeStatus(row);
+    const editable = accessPolicy.canEditFields(row);
+    const statusEditable = accessPolicy.canChangeStatus(row);
     const modal = {
       type: 'record', isNew: false, id: row.id, groupId: row.blockId,
       date: row.date, time: row.time, typeId: row.typeId, fio: row.fio,
@@ -448,24 +530,6 @@
     if (!modal.readOnly) acquireLock(row.id);
   }
 
-  function openRecordDraft(block) {
-    const s = state;
-    const org = s.ORGANIZATIONS[0];
-    const st = s.STATUSES.find((x) => !x.is_final) || s.STATUSES[0];
-    setState({
-      draftRecordId: 'new',
-      modal: {
-        type: 'record', isNew: true, id: null, groupId: block.id,
-        date: block.date, time: block.time, typeId: block.typeId, typeName: nameById(s.TYPES, block.typeId), fio: '',
-        categoryId: null, categoryName: '', orgId: org ? org.id : null,
-        executorId: myId(), executorName: s.me ? s.me.short_name : '',
-        statusId: st ? st.id : null, statusName: st ? st.name : '', note: '', version: null,
-        readOnly: false, statusOnly: false, lockedBy: null,
-      },
-    });
-  }
-
-  
   async function openRecordById(id) {
     let row = findRow(id);
     if (!row) {
@@ -512,12 +576,8 @@
     openNotificationRecord(recordId, Number(data.notificationId)).catch(handleError);
   }
 
-  
-
-
   const H = {};
 
-  
   H.onSelectDate = (e) => {
     const key = e.currentTarget.getAttribute('data-key');
     setState({ selectedDateKey: key, selectedBlockId: null, selectedRowId: null, searchActive: false });
@@ -530,7 +590,6 @@
     selectedBlockId: null, searchActive: false,
   }));
 
-  
   H.onSearchChange = (e) => setState({ searchFio: e.target.value, searchActive: true });
   H.onClearSearchFio = () => setState({ searchFio: '', searchActive: false });
   H.onSearchKeyDown = (e) => { if (e.key === 'Enter') { e.preventDefault(); setState({ searchActive: true }); } };
@@ -543,7 +602,6 @@
   H.onResetSearch = () => setState({ searchFio: '', executorFilter: 'all', dateFrom: '', dateTo: '', noDateLimit: true, searchActive: false });
   H.onToggleNoDateLimit = () => setState((s) => ({ noDateLimit: !s.noDateLimit, searchActive: true }));
 
-  
   H.onOpenCal = (e) => {
     const cal = e.currentTarget.getAttribute('data-cal');
     if (e.currentTarget.disabled) return;
@@ -582,12 +640,11 @@
     } else setState((s) => ({ modal: { ...s.modal, date: key }, openCal: null, calRowIndex: null }));
   };
 
-  
   H.onOpenTaskDD = (e) => {
     e.stopPropagation();
     const id = Number(e.currentTarget.getAttribute('data-id'));
     const row = findRow(id);
-    if (!row || !canChangeStatus(row)) return;
+    if (!row || !accessPolicy.canChangeStatus(row)) return;
     const rect = e.currentTarget.getBoundingClientRect();
     setState((s) => ({
       openTaskDD: s.openTaskDD === id ? null : id,
@@ -629,14 +686,14 @@
   };
   H.onTaskTabClick = (e) => {
     const view = e.currentTarget.getAttribute('data-task-view');
-    if (!availableTaskViews().includes(view)) return;
+    if (!accessPolicy.availableTaskViews().includes(view)) return;
     setState((s) => ({
       tasksView: view,
       tasksDropdownOpen: !(s.tasksDropdownOpen && s.tasksView === view),
     }));
   };
   H.onTaskTabKeydown = (e) => {
-    const views = availableTaskViews();
+    const views = accessPolicy.availableTaskViews();
     const index = views.indexOf(e.currentTarget.getAttribute('data-task-view'));
     let next = index;
     if (e.key === 'ArrowRight') next = (index + 1) % views.length;
@@ -650,7 +707,6 @@
     H.onTaskTabClick({ currentTarget: tab });
   };
 
-  
   H.onOpenDD = (e) => {
     if (e.currentTarget.disabled) return;
     const dd = e.currentTarget.getAttribute('data-dd');
@@ -663,14 +719,57 @@
       timeDropdownOpen: false, openCal: null,
       ...(s.modal?.type === 'newBlock' && rowIndex != null ? { modal: { ...s.modal, activeAttesteeIndex: rowIndex } } : {}),
     }));
+    if (dd === 'categoryFixed') refreshReferences().catch(() => {});
   };
   H.onCloseDD = () => setState({ openDD: null, ddRowIndex: null });
+  H.onAttesteeOrgClick = (e) => {
+    const index = Number(e.currentTarget.getAttribute('data-row'));
+    openAttesteeOrgDropdown(e.currentTarget, index);
+    e.currentTarget.select();
+  };
+  H.onAttesteeOrgSearchChange = (e) => {
+    const index = Number(e.currentTarget.getAttribute('data-row'));
+    const row = state.modal.attendees[index];
+    const selectedOrg = row.orgId ? state.ORG_BY_ID[row.orgId] : null;
+    const value = e.currentTarget.value;
+    openAttesteeOrgDropdown(e.currentTarget, index, {
+      orgQuery: value,
+      orgId: selectedOrg && selectedOrg.name === value ? row.orgId : null,
+    });
+  };
+  H.onAttesteeOrgBlur = (e) => {
+    if (e.relatedTarget?.closest('#org-dd-options')) return;
+    const index = Number(e.currentTarget.getAttribute('data-row'));
+    if (state.openDD === 'org' && state.ddRowIndex === index) H.onCloseDD();
+  };
+  H.onAttesteeOrgKeyDown = (e) => {
+    const index = Number(e.currentTarget.getAttribute('data-row'));
+    if (e.key === 'Escape') {
+      if (state.openDD === 'org' && state.ddRowIndex === index) {
+        e.preventDefault();
+        H.onCloseDD();
+      }
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (state.openDD !== 'org' || state.ddRowIndex !== index) {
+        openAttesteeOrgDropdown(e.currentTarget, index);
+        requestAnimationFrame(() => elPopovers.querySelector('#org-dd-options .dd-item')?.focus());
+      } else {
+        elPopovers.querySelector('#org-dd-options .dd-item')?.focus();
+      }
+    } else if (e.key === 'Enter') {
+      const firstOption = elPopovers.querySelector('#org-dd-options .dd-item');
+      if (!firstOption) return;
+      e.preventDefault();
+      firstOption.click();
+    }
+  };
   H.onPickDD = (e) => {
     const field = e.currentTarget.getAttribute('data-field');
     const val = Number(e.currentTarget.getAttribute('data-val'));
-    const patch = field === 'fixedCategoryNumber'
-      ? { categoryId: null, categoryName: 'Категория ' + val }
-      : { [field]: val };
+    const patch = { [field]: val };
     if (field === 'executorId') {
       const ex = state.EXECUTORS.find((x) => x.id === val);
       patch.executorName = ex ? ex.short_name : '';
@@ -678,11 +777,19 @@
     if (field === 'categoryId') {
       patch.categoryName = nameById(state.CATEGORIES, val);
     }
+    if (field === 'orgId' && state.modal?.type === 'newBlock') {
+      const organization = state.ORGANIZATIONS.find((item) => item.id === val);
+      patch.orgQuery = organization ? organization.name : '';
+    }
     if (field === 'typeId') patch.typeName = nameById(state.TYPES, val);
     if (field === 'statusId') patch.statusName = nameById(state.STATUSES, val);
     if (state.modal?.type === 'newBlock' && state.ddRowIndex != null) {
+      const focusOrgInput = field === 'orgId' ? state.ddRowIndex : null;
       updateAttestee(state.ddRowIndex, patch);
       setState({ openDD: null, ddRowIndex: null });
+      if (focusOrgInput != null) {
+        requestAnimationFrame(() => elModalRoot.querySelector('.attestee-org-input[data-row="' + focusOrgInput + '"]')?.focus());
+      }
     } else if (state.modal?.type === 'newBlock' && field === 'typeId') {
       setState((s) => ({ modal: { ...s.modal, typeId: val, typeName: patch.typeName }, openDD: null, ddRowIndex: null }));
     } else setState((s) => ({ modal: { ...s.modal, ...patch }, openDD: null, ddRowIndex: null }));
@@ -720,9 +827,8 @@
     } else setState((s) => ({ modal: { ...s.modal, time: (s.modal.time || '00:00').split(':')[0] + ':' + m }, timeDropdownOpen: false }));
   };
 
-  
   function openGroupEditor(block, existingGroupId) {
-    const canAddAttendees = canCreateRecords();
+    const canAddAttendees = accessPolicy.canCreateRecords();
     const t0 = state.TYPES[0];
     const initialDate = block ? block.date : OMSA.time.appToday();
     const modal = { type: 'newBlock', step: 'attendees', date: initialDate,
@@ -739,6 +845,7 @@
       }),
       openCal: null, calRowIndex: null, openDD: null, ddRowIndex: null,
       timeDropdownOpen: false, timeRowIndex: null });
+    refreshReferences().catch(() => {});
     if (existingGroupId) {
       const url = new URL(elNavNewGroup.getAttribute('href'), window.location.href);
       url.searchParams.set('group_id', String(existingGroupId));
@@ -747,12 +854,12 @@
     }
   }
   H.onNewGroupMenu = () => {
-    if (isFired() || !state.RIGHTS.grpAdd) return;
+    if (accessPolicy.isFired() || !state.RIGHTS.grpAdd) return;
     openGroupEditor(null, null);
   };
   H.onAddAttesteeToGroup = (e) => {
     e.preventDefault();
-    if (!canAddToGroup()) return;
+    if (!accessPolicy.canAddToGroup()) return;
     const groupId = Number(e.currentTarget.getAttribute('data-group-id'));
     const block = state.BLOCKS.find((item) => item.id === groupId);
     if (!block) return;
@@ -766,13 +873,22 @@
       showToast('Укажите дату, время и вид проверки', 'validation');
       return;
     }
-    const rows = m.attendees || [];
-    if (rows.some((row) => Object.values(missingAttesteeFields(row)).some(Boolean))) {
+    const rows = (m.attendees || []).map((row) => {
+      if (row.orgId || !String(row.orgQuery || '').trim()) return row;
+      const organization = organizationDirectory.findExact(row.orgQuery);
+      return organization ? { ...row, orgId: organization.id, orgQuery: organization.name } : row;
+    });
+    if (rows.some((row) => !row.orgId && String(row.orgQuery || '').trim() && !organizationDirectory.search(row.orgQuery).length)) {
       setState((s) => ({ modal: { ...s.modal, validationAttempted: true } }));
+      showToast('Такой организации не существует', 'validation');
+      return;
+    }
+    if (rows.some((row) => Object.values(missingAttesteeFields(row)).some(Boolean))) {
+      setState((s) => ({ modal: { ...s.modal, attendees: rows, validationAttempted: true } }));
       showToast('Заполните все обязательные поля ввода', 'validation');
       return;
     }
-    setState({ saving: true });
+    setState((s) => ({ modal: { ...s.modal, attendees: rows }, saving: true }));
     try {
       const recordPayload = rows.map((row) => ({ date: m.date, time: m.time, type_check_id: m.typeId,
         type_check_name: m.typeName, fio: row.fio, category_id: row.categoryId,
@@ -836,7 +952,6 @@
   H.onAttesteeFioChange = (e) => updateAttestee(Number(e.target.getAttribute('data-row')), { fio: e.target.value });
   H.onAttesteeNoteChange = (e) => updateAttestee(Number(e.target.getAttribute('data-row')), { note: e.target.value });
 
-  
   H.onSelectRowClick = (e) => setState({ selectedRowId: Number(e.currentTarget.getAttribute('data-id')), highlightRowId: null });
   H.onRowClick = (e) => { if (e.detail >= 2) H.onRowDoubleClick(e); else H.onSelectRowClick(e); };
   H.onRowDoubleClick = (e) => {
@@ -847,7 +962,7 @@
     e.stopPropagation();
     const id = Number(e.currentTarget.getAttribute('data-id'));
     const row = findRow(id);
-    if (!row || !canDelete(row)) return;
+    if (!row || !accessPolicy.canDelete(row)) return;
     try {
       await api.del('/api/journal/' + id);
       setState((s) => ({
@@ -865,7 +980,7 @@
   };
   H.onDeleteGroupClick = async (e) => {
     e.stopPropagation();
-    if (isFired() || !state.RIGHTS.grpDel) return;
+    if (accessPolicy.isFired() || !state.RIGHTS.grpDel) return;
     const groupId = Number(e.currentTarget.getAttribute('data-group-id'));
     if (!Number.isSafeInteger(groupId) || groupId <= 0) return;
     e.currentTarget.disabled = true;
@@ -893,7 +1008,7 @@
     if (row) {
       setState({
         selectedRowId: id,
-        modal: { type: 'note', id, fio: row.fio, note: row.note || '', version: row.version, editable: canEditFields(row) },
+        modal: { type: 'note', id, fio: row.fio, note: row.note || '', version: row.version, editable: accessPolicy.canEditFields(row) },
       });
     }
   };
@@ -913,7 +1028,6 @@
     }
   };
 
-  
   H.onRecordFioChange = (e) => setState((s) => ({ modal: { ...s.modal, fio: e.target.value } }));
   H.onRecordNoteChange = (e) => setState((s) => ({ modal: { ...s.modal, note: e.target.value } }));
   H.onSaveRecord = async () => {
@@ -938,7 +1052,7 @@
       setState({ selectedDateKey: row.date, searchActive: false,
         calendarMonth: new Date(day.getFullYear(), day.getMonth(), 1) });
       await reloadData();
-      setState({ modal: null, draftRecordId: null, saving: false, selectedRowId: row.id });
+      setState({ modal: null, saving: false, selectedRowId: row.id });
       showToast('Запись сохранена');
     } catch (err) {
       setState({ saving: false });
@@ -946,7 +1060,6 @@
     }
   };
 
-  
   function loadOrg(id) {
     const o = state.ORGANIZATIONS.find((x) => x.id === id);
     if (!o) {
@@ -1000,7 +1113,7 @@
   H.onOrgFName = (e) => setState({ orgFName: e.target.value });
   H.onOrgFAddress = (e) => setState({ orgFAddress: e.target.value });
   H.onOrgFPhone = (e) => {
-    const formatted = formatRussianPhone(e.target.value, e.target.selectionStart || 0);
+    const formatted = russianPhoneFormatter.format(e.target.value, e.target.selectionStart || 0);
     e.target.value = formatted.value;
     e.target.setSelectionRange(formatted.cursor, formatted.cursor);
     setState({ orgFPhone: formatted.value });
@@ -1050,9 +1163,9 @@
       handleError(err);
     }
   };
-  
+
   H.onReferences = () => {
-    if (isFired() || !state.RIGHTS.menuRefs) return;
+    if (accessPolicy.isFired() || !state.RIGHTS.menuRefs) return;
     setState({ modal: { type: 'references' }, orgSearch: '', orgQuery: '' });
     const first = state.ORG_BY_ID[state.selOrgId] ? state.selOrgId : (state.ORGANIZATIONS[0] || {}).id;
     loadOrg(first);
@@ -1106,11 +1219,8 @@
   H.onCloseModal = () => {
     const m = state.modal;
     if (m && m.type === 'record' && !m.isNew) releaseLock();
-    setState({ modal: null, draftRecordId: null, openDD: null, openCal: null, timeDropdownOpen: false });
+    setState({ modal: null, openDD: null, openCal: null, timeDropdownOpen: false });
   };
-
-  
-
 
   const ICON = {
     check12: '<svg width="12" height="10" viewBox="0 0 12 10" fill="none"><path d="M1 5L4.5 8.5L11 1" stroke="#0a0a0a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -1131,10 +1241,10 @@
     searchSm: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6e6e73" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
   };
 
-  
-  function ddItemHtml(o, extraClass) {
+  function ddItemHtml(o, extraClass, listboxOption = false) {
     return '<button class="dd-item' + (extraClass ? ' ' + extraClass : '') + (o.selected ? ' is-selected' : '') + '"' +
-      ' type="button" data-mk="dd' + esc(o.value) + '"' +
+      ' type="button"' + (listboxOption ? ' role="option" aria-selected="' + String(!!o.selected) + '"' : '') +
+      ' data-mk="dd' + esc(o.value) + '"' +
       (o.field ? ' data-field="' + esc(o.field) + '"' : '') +
       ' data-val="' + esc(o.value) + '" data-click="' + (o.handler || 'onPickDD') + '">' +
       '<span class="dd-item__text">' + esc(o.label) + '</span>' +
@@ -1143,13 +1253,14 @@
   }
   const idOpts = (list, current, field) =>
     (list || []).map((x) => ({ value: x.id, label: x.name, field, selected: x.id === current }));
-  const fixedCategoryOpts = (currentName) => Array.from({ length: 8 }, (_, index) => {
-    const number = index + 1;
-    const name = 'Категория ' + number;
-    return { value: number, label: name, field: 'fixedCategoryNumber', selected: name === currentName };
-  });
+  const categoryOpts = (categories, currentId, currentName) =>
+    (categories || []).map((category) => ({
+      value: category.id,
+      label: category.name,
+      field: 'categoryId',
+      selected: category.id === currentId || (!currentId && category.name === currentName),
+    }));
 
-  
   function popCalHtml(activeKey, mkKey) {
     const s = state;
     const y = s.calMonth.getFullYear(), mth = s.calMonth.getMonth();
@@ -1180,7 +1291,6 @@
       '</div>';
   }
 
-  
   function popTimeHtml() {
     const s = state;
     const m = s.modal;
@@ -1203,7 +1313,6 @@
       '</div>';
   }
 
-  
   function popoversHtml() {
     const s = state;
     let out = '';
@@ -1219,18 +1328,23 @@
     if (s.openDD) {
       const m = s.modal?.type === 'newBlock' && s.ddRowIndex != null
         ? s.modal.attendees[s.ddRowIndex] : s.modal || {};
+      const searchableOrg = s.openDD === 'org' && s.modal?.type === 'newBlock' && s.ddRowIndex != null;
       let opts = [];
       if (s.openDD === 'vtype' || s.openDD === 'type') opts = idOpts(s.TYPES, m.typeId, 'typeId');
-      else if (s.openDD === 'categoryFixed') opts = fixedCategoryOpts(m.categoryName || (m.categoryId ? nameById(state.CATEGORIES, m.categoryId) : ''));
+      else if (s.openDD === 'categoryFixed') opts = categoryOpts(s.CATEGORIES, m.categoryId, m.categoryName);
       else if (s.openDD === 'status') opts = idOpts(s.STATUSES, m.statusId, 'statusId');
       else if (s.openDD === 'exec') opts = s.EXECUTORS.map((x) => ({ value: x.id, label: x.short_name, field: 'executorId', selected: m.executorId === x.id }));
-      else if (s.openDD === 'org') opts = s.ORGANIZATIONS.map((o) => ({ value: o.id, label: o.name, field: 'orgId', selected: m.orgId === o.id }));
+      else if (s.openDD === 'org') {
+        opts = organizationDirectory.search(searchableOrg ? m.orgQuery : '')
+          .map((o) => ({ value: o.id, label: o.name, field: 'orgId', selected: m.orgId === o.id }));
+      }
 
       if (opts.length) {
-        out += '<div class="scrim" data-mk="ddscrim" data-click="onCloseDD"></div>' +
-          '<div class="dd-menu dd-menu--fixed" data-mk="dd-' + s.openDD + '"' +
+        const listboxAttrs = searchableOrg ? ' id="org-dd-options" role="listbox"' : '';
+        out += (searchableOrg ? '' : '<div class="scrim" data-mk="ddscrim" data-click="onCloseDD"></div>') +
+          '<div class="dd-menu dd-menu--fixed"' + listboxAttrs + ' data-mk="dd-' + s.openDD + '"' +
           ' style="top:' + s.ddPos.top + 'px;left:' + s.ddPos.left + 'px;width:' + s.ddPos.width + 'px;">' +
-          opts.map((o) => ddItemHtml(o, 'dd-item--tall')).join('') +
+          opts.map((o) => ddItemHtml(o, 'dd-item--tall', searchableOrg)).join('') +
           '</div>';
       }
     }
@@ -1251,7 +1365,6 @@
     return out;
   }
 
-  
   function calCellsHtml() {
     return computeCells().map((c) => {
       const cls = ['cal-day'];
@@ -1265,10 +1378,9 @@
     }).join('');
   }
 
-  
   function tasksHtml() {
     return state.tasks.map((r, idx) => {
-      const locked = !canChangeStatus(r);
+      const locked = !accessPolicy.canChangeStatus(r);
       return '<tr class="jr-row' + (idx % 2 === 1 ? ' is-alt' : '') + '" data-mk="t' + r.id + '"' +
           ' data-id="' + r.id + '" data-dblclick="onTaskDoubleClick">' +
           '<td>' + formatDateShort(r.date) + '</td>' +
@@ -1282,12 +1394,11 @@
     }).join('');
   }
 
-  
   function journalHtml(rows) {
     const s = state;
-    const showDelete = !isFired() && !!s.RIGHTS.jrnDel;
-    const showGroupDelete = !isFired() && !!s.RIGHTS.grpDel;
-    const canAdd = canAddToGroup();
+    const showDelete = !accessPolicy.isFired() && !!s.RIGHTS.jrnDel;
+    const showGroupDelete = !accessPolicy.isFired() && !!s.RIGHTS.grpDel;
+    const canAdd = accessPolicy.canAddToGroup();
     const columnCount = showDelete ? 11 : 10;
     return rows.map((r, idx) => {
       const org = s.ORG_BY_ID[r.orgId];
@@ -1304,7 +1415,7 @@
                 ICON.trashGroup + '<span>Удалить группу</span></button>' +
             '</div></td></tr>'
         : '';
-      const delCell = canDelete(r)
+      const delCell = accessPolicy.canDelete(r)
         ? '<td><button class="row-icon row-icon--del" type="button" title="Удалить запись" aria-label="Удалить запись" data-id="' + r.id + '" data-click="onDeleteRowClick">' + ICON.trashTable + '</button></td>'
         : '<td></td>';
 
@@ -1336,7 +1447,6 @@
     }).join('');
   }
 
-  
   function modalNewBlockHtml(m) {
     const appendingToGroup = !!m.existingGroupId;
     const groupFieldsDisabled = appendingToGroup ? ' disabled' : '';
@@ -1363,7 +1473,7 @@
       '</div>' +
       '</div>';
     const groupFields = appendingToGroup ? '' : fields;
-    if (!canCreateRecords()) {
+    if (!accessPolicy.canCreateRecords()) {
       return '<p class="modal-title">' + (appendingToGroup ? 'Добавление в группу' : 'Новая проверочная группа') + '</p>' + groupFields +
         '<div class="modal-foot">' +
           '<button class="btn" type="button" data-click="onCloseModal">Отмена</button>' +
@@ -1390,6 +1500,8 @@
   function attesteeRowHtml(row, index) {
     const attr = ' data-row="' + index + '"';
     const org = state.ORG_BY_ID[row.orgId];
+    const orgQuery = row.orgQuery == null ? (org ? org.name : '') : row.orgQuery;
+    const orgOptionsOpen = state.openDD === 'org' && state.ddRowIndex === index && organizationDirectory.search(orgQuery).length > 0;
     const missing = state.modal.validationAttempted ? missingAttesteeFields(row) : {};
     const invalid = (field) => missing[field] ? ' attestee-invalid' : '';
     const select = (dd, label) => '<button class="select-btn select-btn--modal attestee-select' + invalid(dd) + '" type="button"' +
@@ -1399,7 +1511,10 @@
       attr + ' data-click="onSelectAttestee">' +
       '<td class="attestee-table__number">' + (index + 1) + '</td>' +
       '<td><input class="input attestee-input' + invalid('fio') + '" type="text" maxlength="150" placeholder="Новый аттестуемый" value="' + esc(row.fio) + '"' + attr + ' data-input="onAttesteeFioChange"></td>' +
-      '<td>' + select('org', org ? org.name : 'Выберите') + '</td>' +
+      '<td><input class="input attestee-input attestee-org-input' + invalid('org') + '" type="text" maxlength="150" autocomplete="off" placeholder="Выберите" value="' + esc(orgQuery) + '"' + attr +
+        ' role="combobox" aria-label="Организация" aria-autocomplete="list" aria-expanded="' + String(orgOptionsOpen) + '"' +
+        (orgOptionsOpen ? ' aria-controls="org-dd-options"' : '') +
+        ' data-click="onAttesteeOrgClick" data-input="onAttesteeOrgSearchChange" data-keydown="onAttesteeOrgKeyDown" data-blur="onAttesteeOrgBlur"></td>' +
       '<td><button class="select-btn select-btn--modal attestee-select' + invalid('category') + '" type="button" data-dd="categoryFixed"' + attr +
         ' data-click="onOpenDD"><span class="select-btn__text">' + esc(row.categoryName || (row.categoryId ? nameById(state.CATEGORIES, row.categoryId) : 'Выберите')) + '</span>' + ICON.chevDown + '</button></td>' +
       '<td><span class="attestee-value">' + esc(nameById(state.TYPES, state.modal.typeId) || '—') + '</span></td>' +
@@ -1653,7 +1768,6 @@
       '</div>';
   }
 
-  
   function toastsHtml() {
     const list = state.toasts;
     if (!list.length) return '';
@@ -1666,7 +1780,6 @@
       '</div>';
   }
 
-  
   function mobileMenuHtml() {
     const r = state.RIGHTS;
     const open = state.mobileMenuOpen;
@@ -1678,9 +1791,6 @@
         '</nav>' +
       '</aside>';
   }
-
-  
-
 
   const { patch, patchRows, bindEvents } = OMSA.createRenderer(H);
 
@@ -1821,7 +1931,7 @@
   function positionTaskTabIndicator() {
     const activeTab = elTaskTabs.find((tab) => !tab.hidden && tab.getAttribute('aria-selected') === 'true');
     if (!activeTab) return;
-    const inset = availableTaskViews().includes('others') ? -5 : 0;
+    const inset = accessPolicy.availableTaskViews().includes('others') ? -5 : 0;
     const tabsRect = elTaskTabsList.getBoundingClientRect();
     const tabRect = activeTab.getBoundingClientRect();
     elTaskTabIndicator.style.left = (tabRect.left - tabsRect.left + inset) + 'px';
@@ -1829,12 +1939,18 @@
     elTaskTabIndicator.classList.add('is-ready');
   }
 
+  let initialPageRevealStarted = false;
+
   function render() {
     const s = state;
 
     if (!s.dataLoaded) {
       elApp.hidden = !!(window.OMSA_LOGIN_LOADING && window.OMSA_LOGIN_LOADING.active);
       return;
+    }
+    if (!initialPageRevealStarted) {
+      initialPageRevealStarted = true;
+      elApp.classList.add('jr-app--entering');
     }
     if (window.OMSA_LOGIN_LOADING) window.OMSA_LOGIN_LOADING.hide();
     elApp.hidden = false;
@@ -1851,7 +1967,6 @@
     elNavUsers.hidden = !(r.menuSettings && s.adminUrl);
     if (s.adminUrl && elNavUsers.getAttribute('href') !== s.adminUrl) elNavUsers.setAttribute('href', s.adminUrl);
 
-    
     if (!weekdaysDrawn) {
       elCalWeekdays.innerHTML = WEEKDAYS_RU.map((w) => '<div class="cal-wd">' + w + '</div>').join('');
       weekdaysDrawn = true;
@@ -1860,7 +1975,6 @@
     elSelectedDate.textContent = formatDateRu(s.selectedDateKey);
     patch(elCalCells, calCellsHtml());
 
-    
     if (elSearchFio.value !== s.searchFio) elSearchFio.value = s.searchFio;
     elSearchClear.classList.toggle('is-visible', s.searchFio.length > 0);
 
@@ -1882,7 +1996,7 @@
     elCalFromBtn.disabled = s.noDateLimit;
     elCalToBtn.disabled = s.noDateLimit;
 
-    const taskViews = availableTaskViews();
+    const taskViews = accessPolicy.availableTaskViews();
     elTaskTabsList.classList.add('task-tabs--centered');
     elTaskPanelReveal.classList.toggle('is-open', s.tasksDropdownOpen);
     elTasksPanel.inert = !s.tasksDropdownOpen;
@@ -1901,25 +2015,22 @@
     elTasksPanel.dataset.view = s.tasksView;
     setCheck(elChkNoLimit, s.noDateLimit);
 
-    
     const org = getSelectedOrg();
     elOrgName.textContent = org ? org.name : '—';
     elOrgPhone.textContent = org && org.phone ? org.phone : '—';
     elOrgContact.textContent = org && org.contact ? org.contact : '—';
     elOrgEmail.textContent = org && org.email ? org.email : '—';
 
-    
     const tasks = s.tasks;
     patchRows(elTasksBody, tasksHtml());
     elTasksEmpty.hidden = tasks.length > 0;
     requestAnimationFrame(updateTasksScrollbar);
 
     const journalRows = getVisibleJournal();
-    elThDelete.hidden = isFired() || !r.jrnDel;
+    elThDelete.hidden = accessPolicy.isFired() || !r.jrnDel;
     patchRows(elJournalBody, journalHtml(journalRows));
     elJournalEmpty.hidden = journalRows.length > 0;
 
-    
     patch(elMobileMenu, mobileMenuHtml());
     patch(elPopovers, popoversHtml());
     patch(elModalRoot, modalHtml());
@@ -1928,9 +2039,6 @@
     document.body.classList.toggle('is-locked', !!s.modal || (s.mobileMenuOpen && mobileNavMedia.matches));
   }
 
-  
-
-
   const notifications = new OMSA.NotificationCenter(api);
 
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', onNotificationMessage);
@@ -1938,7 +2046,11 @@
   window.addEventListener('resize', positionTaskTabIndicator);
   document.fonts?.ready.then(positionTaskTabIndicator);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') autoRefreshOrganizations().catch(() => {});
+    if (document.visibilityState === 'visible') {
+      refreshReferences().catch(() => {});
+      autoRefreshOrganizations().catch(() => {});
+    }
   });
+  window.addEventListener('focus', () => refreshReferences().catch(() => {}));
   bootstrap();
 })();

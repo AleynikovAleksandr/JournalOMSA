@@ -46,7 +46,19 @@
       passVisible: false, groupPickerOpen: false, groupPickerAbove: false,
       renamingGroupId: null, renameOriginal: '', toast: null, showArchive: false,
       saving: false,
+      settingsOpen: false, settingsLoaded: false, settingsLoadError: '', notificationInterval: 60,
+      categories: [], categoryName: '', savingInterval: false, addingCategory: false,
+      deletingCategoryId: null,
     };
+    settingsOpenedFromUsers = false;
+
+    setSettingsRoute(open) {
+      const isOpen = !!open;
+      const page = document.querySelector('.page');
+      if (page) page.dataset.settingsRoute = String(isOpen);
+      document.documentElement.classList.toggle('um-settings-route', isOpen);
+      document.body.classList.toggle('um-settings-route', isOpen);
+    }
 
     setState(patch, cb) {
       Object.assign(this.state, typeof patch === 'function' ? patch(this.state) : patch);
@@ -61,6 +73,154 @@
       this.toastTimer = setTimeout(() => this.setState({ toast: null }), 2200);
     }
     showError = (err) => this.showToast((err && err.message) || 'Ошибка сервера');
+
+    intervalParts() {
+      const total = this.state.notificationInterval;
+      return {
+        hours: Math.floor(total / 3600),
+        minutes: Math.floor((total % 3600) / 60),
+        seconds: total % 60,
+      };
+    }
+    intervalFromParts(parts) {
+      return parts.hours * 3600 + parts.minutes * 60 + parts.seconds;
+    }
+    onOpenSettings = () => {
+      const page = document.querySelector('.page');
+      if (page?.dataset.settingsRoute !== 'true') {
+        window.history.pushState({ settingsModal: true }, '', page.dataset.settingsUrl);
+        this.settingsOpenedFromUsers = true;
+        this.setSettingsRoute(true);
+      }
+      this.setState({ settingsOpen: true }, () => {
+        this.syncSettingsWheels();
+      });
+    };
+    onSettingsPopState = () => {
+      const page = document.querySelector('.page');
+      if (!page) return;
+      const settingsPath = new URL(page.dataset.settingsUrl, window.location.origin).pathname;
+      const isOpen = window.location.pathname === settingsPath;
+      this.settingsOpenedFromUsers = isOpen && !!window.history.state?.settingsModal;
+      this.setSettingsRoute(isOpen);
+      this.setState({ settingsOpen: isOpen }, () => {
+        if (isOpen) this.syncSettingsWheels();
+      });
+    };
+    onCloseSettings = () => {
+      const page = document.querySelector('.page');
+      const overlay = this.elSettings.querySelector('.um-settings-overlay');
+      if (overlay?.classList.contains('is-closing')) return;
+
+      const finishClose = () => {
+        if (page?.dataset.settingsRoute === 'true') {
+          if (this.settingsOpenedFromUsers) {
+            this.settingsOpenedFromUsers = false;
+            window.history.back();
+            return;
+          }
+          window.history.replaceState(window.history.state, '', page.dataset.usersUrl);
+          this.setSettingsRoute(false);
+        }
+        this.setState({ settingsOpen: false }, () => {
+          document.querySelector('.um-settings-trigger')?.focus();
+        });
+      };
+
+      if (!overlay) {
+        finishClose();
+        return;
+      }
+      overlay.classList.add('is-closing');
+      const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
+      window.setTimeout(finishClose, delay);
+    };
+    onWheelOptionClick = (e) => {
+      const unit = e.currentTarget.getAttribute('data-wheel');
+      const value = Number(e.currentTarget.getAttribute('data-value'));
+      const parts = this.intervalParts();
+      if (!Object.prototype.hasOwnProperty.call(parts, unit) || !Number.isInteger(value)) return;
+      parts[unit] = value;
+      this.setState({ notificationInterval: this.intervalFromParts(parts) }, () => {
+        const wheel = this.elSettings.querySelector('.um-wheel[data-wheel="' + unit + '"]');
+        if (wheel) wheel.scrollTo({ top: value * 38, behavior: 'smooth' });
+      });
+    };
+    onSettingsWheelScroll = (e) => {
+      const wheel = e.target.closest && e.target.closest('.um-wheel[data-wheel]');
+      if (!wheel || !this.state.settingsOpen) return;
+      clearTimeout(this.wheelScrollTimer);
+      this.wheelScrollTimer = setTimeout(() => {
+        if (!wheel.isConnected) return;
+        const unit = wheel.getAttribute('data-wheel');
+        const max = unit === 'hours' ? 23 : 59;
+        const value = Math.max(0, Math.min(max, Math.round(wheel.scrollTop / 38)));
+        const parts = this.intervalParts();
+        if (!Object.prototype.hasOwnProperty.call(parts, unit) || parts[unit] === value) return;
+        parts[unit] = value;
+        this.setState({ notificationInterval: this.intervalFromParts(parts) });
+      }, 100);
+    };
+    syncSettingsWheels() {
+      const parts = this.intervalParts();
+      Object.entries(parts).forEach(([unit, value]) => {
+        const wheel = this.elSettings.querySelector('.um-wheel[data-wheel="' + unit + '"]');
+        if (wheel) wheel.scrollTop = value * 38;
+      });
+    }
+    onCategoryNameChange = (e) => this.setState({ categoryName: e.target.value });
+    onCategoryNameKeyDown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.onAddCategory();
+      }
+    };
+    onSaveInterval = async () => {
+      if (this.state.savingInterval) return;
+      this.setState({ savingInterval: true });
+      try {
+        const result = await this.api.put('/api/admin/settings/notifications', {
+          interval_seconds: this.state.notificationInterval,
+        });
+        this.setState({ notificationInterval: result.interval_seconds, savingInterval: false });
+        this.showToast('Интервал уведомлений сохранён');
+      } catch (err) {
+        this.setState({ savingInterval: false });
+        this.showError(err);
+      }
+    };
+    onAddCategory = async () => {
+      const name = this.state.categoryName.trim();
+      if (!name || this.state.addingCategory) return;
+      this.setState({ addingCategory: true });
+      try {
+        const created = await this.api.post('/api/admin/settings/categories', { name });
+        this.setState((s) => ({
+          categories: [...s.categories, created].sort((a, b) => a.id - b.id),
+          categoryName: '', addingCategory: false,
+        }));
+        this.showToast('Категория добавлена');
+      } catch (err) {
+        this.setState({ addingCategory: false });
+        this.showError(err);
+      }
+    };
+    onDeleteCategory = async (e) => {
+      const id = Number(e.currentTarget.getAttribute('data-id'));
+      const category = this.state.categories.find((item) => item.id === id);
+      if (!category || category.is_system || this.state.deletingCategoryId != null) return;
+      this.setState({ deletingCategoryId: id });
+      try {
+        await this.api.del('/api/admin/settings/categories/' + id);
+        this.setState((s) => ({
+          categories: s.categories.filter((item) => item.id !== id), deletingCategoryId: null,
+        }));
+        this.showToast('Категория удалена');
+      } catch (err) {
+        this.setState({ deletingCategoryId: null });
+        this.showError(err);
+      }
+    };
 
     sel() { return this.state.USERS.find((u) => u.id === this.state.selId) || null; }
     activeGroup() { return this.state.GROUPS.find((g) => g.id === this.state.activeGroupId) || null; }
@@ -710,6 +870,66 @@
         (note ? '<p class="rights-note" data-mk="rnote">' + note + '</p>' : '');
     }
 
+    wheelHtml(unit, label, max, selected) {
+      const options = Array.from({ length: max + 1 }, (_, value) =>
+        '<button class="um-wheel__option' + (value === selected ? ' is-selected' : '') + '" type="button" role="option" aria-selected="' + (value === selected) + '" data-mk="' + unit + value + '" data-wheel="' + unit + '" data-value="' + value + '" data-click="onWheelOptionClick">' +
+          String(value).padStart(2, '0') +
+        '</button>'
+      ).join('');
+      return '<div class="um-wheel-column" data-mk="wheel-column-' + unit + '">' +
+        '<span class="um-wheel-column__label">' + label + '</span>' +
+        '<div class="um-wheel" data-wheel="' + unit + '" role="listbox" aria-label="' + label + '">' +
+          '<div class="um-wheel__track">' + options + '</div>' +
+        '</div>' +
+        '</div>';
+    }
+
+    settingsHtml() {
+      const s = this.state;
+      if (!s.settingsOpen) return '';
+      const parts = this.intervalParts();
+      const categories = s.categories.filter((category) => !category.is_system);
+      const rows = categories.length
+        ? categories.map((category) =>
+          '<tr data-mk="category-' + category.id + '">' +
+            '<td>' + this.esc(category.name) + '</td>' +
+            '<td class="um-settings__category-action">' + (category.is_system ? '' : '<button class="um-icon" type="button" data-id="' + category.id + '" data-click="onDeleteCategory" title="Удалить категорию" aria-label="Удалить категорию ' + this.esc(category.name) + '"' + (s.deletingCategoryId != null ? ' disabled' : '') + '>' + this.ICON.trash + '</button>') + '</td>' +
+          '</tr>'
+        ).join('')
+        : '<tr data-mk="categories-empty"><td colspan="2" class="um-settings__empty">Пользовательских категорий нет</td></tr>';
+      const content = s.settingsLoadError
+        ? '<div class="um-settings__loading" data-mk="settings-loading-error">' + this.esc(s.settingsLoadError) + '</div>'
+        : s.settingsLoaded
+        ? '<div class="um-settings__body" data-mk="settings-content">' +
+            '<section class="um-settings__section um-settings__interval-section">' +
+              '<div class="um-settings__section-head"><h3>Интервал между уведомлениями</h3><p>Единый интервал действует для всех пользователей</p></div>' +
+              '<div class="um-settings__interval-control">' +
+                '<div class="um-settings__wheels">' +
+                  this.wheelHtml('hours', 'Часы', 23, parts.hours) +
+                  '<span class="um-settings__separator" aria-hidden="true">:</span>' +
+                  this.wheelHtml('minutes', 'Минуты', 59, parts.minutes) +
+                  '<span class="um-settings__separator" aria-hidden="true">:</span>' +
+                  this.wheelHtml('seconds', 'Секунды', 59, parts.seconds) +
+                '</div>' +
+                '<button class="btn um-settings__save-interval" type="button" data-click="onSaveInterval"' + (!s.settingsLoaded || s.savingInterval ? ' disabled' : '') + '>Сохранить интервал</button>' +
+              '</div>' +
+            '</section>' +
+            '<section class="um-settings__section um-settings__categories" data-mk="categories-section">' +
+              '<div class="um-settings__section-head"><h3>Категории аттестуемых лиц</h3></div>' +
+              '<div class="um-settings__table-wrap"><table class="um-settings__table"><thead><tr><th>Название</th><th><span class="sr-only">Действие</span></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+              '<div class="um-settings__add-category"><input class="um-settings__input" type="text" maxlength="100" placeholder="Название категории" aria-label="Название категории" value="' + this.esc(s.categoryName) + '" data-input="onCategoryNameChange" data-keydown="onCategoryNameKeyDown"' + (s.addingCategory ? ' disabled' : '') + '><button class="btn" type="button" data-click="onAddCategory"' + (!s.categoryName.trim() || s.addingCategory ? ' disabled' : '') + '>Добавить</button></div>' +
+            '</section>' +
+          '</div>'
+        : '';
+      return '<div class="um-settings-overlay">' +
+        '<section class="um-settings" role="dialog" aria-modal="true" aria-labelledby="um-settings-title" data-mk="settings-modal">' +
+          '<header class="um-settings__head"><div><h2 id="um-settings-title">Уведомления и категории аттестуемых</h2><p>Интервал отправки и список категорий</p></div></header>' +
+          content +
+          '<footer class="um-settings__foot"><button class="btn btn--save um-settings__close-button" type="button" data-click="onCloseSettings">Закрыть</button></footer>' +
+        '</section>' +
+      '</div>';
+    }
+
     elGroups = document.getElementById('groups');
     elRights = document.getElementById('rights');
     elSearch = document.getElementById('search');
@@ -717,6 +937,7 @@
     elDelete = document.getElementById('btnDelete');
     elArchive = document.getElementById('btnArchive');
     elToast = document.getElementById('toast');
+    elSettings = document.getElementById('umSettings');
 
     render() {
       if (!this.state.loaded) return;
@@ -733,6 +954,7 @@
       this.patch(this.elGroups, this.groupsHtml());
       this.elRights.classList.toggle('um-rights--compact', this.rightsGroupName() !== 'Администраторы');
       this.patch(this.elRights, this.rightsHtml());
+      this.patch(this.elSettings, this.settingsHtml());
 
       this.elToast.textContent = this.state.toast || '';
       this.elToast.classList.toggle('is-visible', !!this.state.toast);
@@ -746,8 +968,9 @@
         return;
       }
       try {
-        const [refs, groups, users] = await Promise.all([
+        const [refs, groups, users, settings] = await Promise.all([
           this.api.get('/api/references'), this.api.get('/api/user-groups'), this.api.get('/api/users'),
+          this.api.get('/api/admin/settings'),
         ]);
         this.state.RIGHTS_TREE = refs.rights_tree;
         const list = users.map(this.toUser);
@@ -756,11 +979,23 @@
           GROUPS: groups.map((g) => this.toGroup(g)),
           USERS: list.map(this.clone),
           SAVED: list.map(this.clone),
+          settingsLoaded: true,
+          notificationInterval: settings.interval_seconds,
+          categories: settings.categories,
+          settingsOpen: document.querySelector('.page')?.dataset.settingsRoute === 'true',
+        }, () => {
+          if (!this.state.settingsOpen) return;
+          this.syncSettingsWheels();
         });
         setInterval(() => this.refreshSelectedLock(), 15000);
       } catch (err) {
-        this.setState({ loaded: true });
-        this.showError(err);
+        const settingsRoute = document.querySelector('.page')?.dataset.settingsRoute === 'true';
+        this.setState({
+          loaded: true,
+          settingsOpen: settingsRoute,
+          settingsLoadError: settingsRoute ? (err && err.message) || 'Не удалось загрузить настройки' : '',
+        });
+        if (!settingsRoute) this.showError(err);
       }
     }
 
@@ -770,6 +1005,14 @@
       H.onSearchChange = this.onSearchChange;
       H.onClearSearch = this.onClearSearch;
       H.onLogout = this.onLogout;
+      H.onOpenSettings = this.onOpenSettings;
+      H.onCloseSettings = this.onCloseSettings;
+      H.onWheelOptionClick = this.onWheelOptionClick;
+      H.onSaveInterval = this.onSaveInterval;
+      H.onCategoryNameChange = this.onCategoryNameChange;
+      H.onCategoryNameKeyDown = this.onCategoryNameKeyDown;
+      H.onAddCategory = this.onAddCategory;
+      H.onDeleteCategory = this.onDeleteCategory;
       H.onToggleGroup = this.onToggleGroup;
       H.onRenameGroup = this.onRenameGroup;
       H.onGroupNameChange = this.onGroupNameChange;
@@ -799,12 +1042,18 @@
       const { patch, bindEvents } = this.OMSA.createRenderer(H);
       this.patch = patch;
       bindEvents(document);
+      document.addEventListener('scroll', this.onSettingsWheelScroll, true);
       document.addEventListener('click', (e) => {
         if (this.state.groupPickerOpen && !e.target.closest('.group-select')) this.setState({ groupPickerOpen: false });
       });
       document.addEventListener('focusin', (e) => {
         if (this.state.groupPickerOpen && !e.target.closest('.group-select')) this.setState({ groupPickerOpen: false });
       });
+      window.addEventListener('popstate', this.onSettingsPopState);
+      if (document.querySelector('.page')?.dataset.settingsRoute === 'true') {
+        this.state.settingsOpen = true;
+        this.patch(this.elSettings, this.settingsHtml());
+      }
       this.bootstrap();
     }
   }

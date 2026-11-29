@@ -2,7 +2,17 @@
 
 from fastapi import APIRouter
 
-from app.api.routers import auth, groups, journal, notifications, organizations, references, tasks, users
+from app.api.routers import (
+    admin_settings,
+    auth,
+    groups,
+    journal,
+    notifications,
+    organizations,
+    references,
+    tasks,
+    users,
+)
 
 
 def build_api_router() -> APIRouter:
@@ -17,6 +27,7 @@ def build_api_router() -> APIRouter:
         users.router,
         users.groups_router,
         references.router,
+        admin_settings.router,
     ):
         api.include_router(router)
     return api

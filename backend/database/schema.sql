@@ -1,33 +1,28 @@
--- ============================================================
--- OMSA Ledger — SQL-схема (PostgreSQL)
---
--- Соответствует моделям backend/app/models: после изменения моделей файл
--- обновляется вместе с ними.
--- Выполняется один раз — при первом запуске PostgreSQL с пустым томом данных
--- (/docker-entrypoint-initdb.d/schema.sql). Изменения схемы работающей базы
--- применяются отдельно.
---
--- Отличия от исходной схемы ТЗ (раздел 6):
---   * TUsers дополнена полями авторизации и прав (uuid, login, password_hash,
---     password_changed_at, failed_login_attempts, locked_until, group_id);
---   * добавлены TUserGroups, TRefreshTokens, TNotifications, TNotificationSubscriptions;
---   * TSolution.is_final — статус, завершающий задачу (прекращает уведомления);
---   * TJournal.isEdit заменено: блокировка записи от одновременного
---     редактирования хранится в Redis, а столбец version защищает от потери
---     изменений (оптимистическая блокировка).
--- ============================================================
-
 CREATE TABLE "TCategory" (
 	id SERIAL NOT NULL,
 	-- Категория
 	name VARCHAR(100) NOT NULL,
 	-- Описание
 	description TEXT,
+	-- Системная категория, созданная при инициализации
+	is_system BOOLEAN DEFAULT false NOT NULL,
 	CONSTRAINT "pk_TCategory" PRIMARY KEY (id),
 	CONSTRAINT "uq_TCategory_name" UNIQUE (name)
 );
 
 COMMENT ON TABLE "TCategory" IS 'Категории аттестуемых лиц';
+
+COMMENT ON COLUMN "TCategory".is_system IS 'Системная категория, созданная при инициализации';
+
+
+CREATE TABLE "TNotificationDeliverySettings" (
+	id SERIAL NOT NULL,
+	interval_seconds INTEGER DEFAULT '60' NOT NULL,
+	CONSTRAINT "pk_TNotificationDeliverySettings" PRIMARY KEY (id),
+	CONSTRAINT "ck_TNotificationDeliverySettings_interval_seconds" CHECK (interval_seconds BETWEEN 0 AND 86399)
+);
+
+COMMENT ON TABLE "TNotificationDeliverySettings" IS 'Настройки интервала доставки уведомлений';
 
 
 CREATE TABLE "TOptions" (
